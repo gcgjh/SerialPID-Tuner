@@ -1,9 +1,9 @@
 # 外部 AI 接入规范（本地 HTTP API）
 
-> **2026-11-08 状态：服务草稿已落盘，尚未接线。** 本文件描述的目标端点与行为已经冻结；
-> `pc/serialpid/api/server.py` 的本地草稿已在工作区出现，但 GUI 侧 `serialpid.gui.api_bridge`
-> 尚不存在、主窗口没有启动 HTTP 服务，`tools/ai_tune_demo.py` 目前只能对测试桩或自建服务跑。
-> 该目录也**未纳入 0.2.2 提交**。不要把本文当成"上位机已可被外部 AI 直接连接"的说明书。
+> **2026-11-08 状态：服务与接线为未提交草稿。** 本文件描述的目标端点与行为已经冻结；
+> `pc/serialpid/api/server.py` 与 `pc/serialpid/gui/api_bridge.py` 已在工作区出现，但都
+> **未纳入 0.2.2 提交**，也没有经过服务端用例验收。`tools/ai_tune_demo.py` 目前只能对测试桩
+> 或自建服务跑。不要把本文当成"上位机已可被外部 AI 直接连接"的说明书。
 
 面向"外部 AI 在 PID 运行时读数据、写参数"的接入文档。API 只绑 `127.0.0.1`，
 实现计划见 `pc/serialpid/api/`，演示脚本见 `tools/ai_tune_demo.py`。
