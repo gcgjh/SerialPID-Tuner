@@ -21,6 +21,8 @@ logs/
 exports/
 *.csv
 !docs/telemetry/**/*.csv
+# NVM 调试日志留在本机 docs/bringup，不入库（现场输出，含本机路径）
+docs/bringup/*.log
 
 # IDE
 .vscode/
