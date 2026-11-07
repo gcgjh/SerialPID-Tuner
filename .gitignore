@@ -16,10 +16,11 @@ build_sim/
 # 本项目不以 spec 作为构建入口（参数全部内联在 scripts/build.bat / build.sh）
 *.spec
 
-# 日志与导出（本地数据不入库）
+# 日志与导出（本地数据不入库）；真机数据归档是结论证据，走下面的例外
 logs/
 exports/
 *.csv
+!docs/telemetry/**/*.csv
 
 # IDE
 .vscode/
