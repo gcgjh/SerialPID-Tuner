@@ -1,0 +1,617 @@
+﻿....................................F................................... [ 12%]
+........................................................................ [ 24%]
+...................................................ssssss............... [ 36%]
+........................................................................ [ 48%]
+............................................................................................ [ 63%]
+........................................................................ [ 75%]
+........................................................................ [ 87%]
+.......................................................FF............... [ 99%]
+...                                                                      [100%]
+================================== FAILURES ===================================
+_________________________ test_stats_match_the_tables _________________________
+
+    def test_stats_match_the_tables() -> None:
+>       assert _claimed("开放缺陷") == len(_rows("二、", "B-"))
+E       AssertionError: assert 8 == 9
+E        +  where 8 = _claimed('开放缺陷')
+E        +  and   9 = len(['| B-01 | 低 | `PONG.status` 不会返回 IDLE：`mcu/Src/pid_app.c:93-96` 的 `app_status()` 只有 `return app->step_active ? PID_ST...02，`test_comm_loopback.py:42,86` 期望值改 0x02（这两处必须同一次提交改完，否则用例红）；长期做法是让 `fw_ver` 走协议基线常量单一来源，固件 / sim / PC 都从它取值 |', ...])
+E        +    where ['| B-01 | 低 | `PONG.status` 不会返回 IDLE：`mcu/Src/pid_app.c:93-96` 的 `app_status()` 只有 `return app->step_active ? PID_ST...02，`test_comm_loopback.py:42,86` 期望值改 0x02（这两处必须同一次提交改完，否则用例红）；长期做法是让 `fw_ver` 走协议基线常量单一来源，固件 / sim / PC 都从它取值 |', ...] = _rows('二、', 'B-')
+
+tests\test_bug_list_consistency.py:91: AssertionError
+--------------------------------- thread dump ---------------------------------
+线程共 6 个（存活 6，已退出 0），平台 win32
+- MainThread ident=40352 daemon=False
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pytest\__main__.py", line 9, in <module>
+      raise SystemExit(_console_main())
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\config\__init__.py", line 286, in _console_main
+      code = _main(prog=_get_prog_name(sys.argv))
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\config\__init__.py", line 262, in _main
+      ret: ExitCode | int = config.hook.pytest_cmdline_main(config=config)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 380, in pytest_cmdline_main
+      return wrap_session(config, _main)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 333, in wrap_session
+      session.exitstatus = doit(config, session) or 0
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 387, in _main
+      config.hook.pytest_runtestloop(session=session)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 411, in pytest_runtestloop
+      item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 118, in pytest_runtest_protocol
+      runtestprotocol(item, nextitem=nextitem)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 139, in runtestprotocol
+      reports.append(call_and_report(item, "call", log))
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 254, in call_and_report
+      report: TestReport = ihook.pytest_runtest_makereport(item=item, call=call)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 180, in _multicall
+      teardown.send(result)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\tests\conftest.py", line 91, in pytest_runtest_makereport
+      report.sections.append(("thread dump", thread_dump()))
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\tests\async_wait.py", line 134, in thread_dump
+      alive = [thread for thread in targets if thread.is_alive()]
+- Thread-2 (process_request_thread) ident=15628 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-4 (process_request_thread) ident=47744 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-6 (process_request_thread) ident=39544 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-8 (process_request_thread) ident=44800 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-10 (process_request_thread) ident=47728 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+___________ test_changelog_highest_version_matches_package_version ____________
+
+    def test_changelog_highest_version_matches_package_version() -> None:
+        versions = re.findall(r"^##\s*\[(\d+\.\d+\.\d+)\]", _read("docs/CHANGELOG.md"), re.MULTILINE)
+        assert versions, "CHANGELOG 里没有 X.Y.Z 形式的版本标题"
+>       assert versions[0] == serialpid.__version__
+E       AssertionError: assert '0.2.2' == '0.2.1'
+E         
+E         - 0.2.1
+E         ?     ^
+E         + 0.2.2
+E         ?     ^
+
+tests\test_version_consistency.py:61: AssertionError
+--------------------------------- thread dump ---------------------------------
+线程共 13 个（存活 13，已退出 0），平台 win32
+- MainThread ident=40352 daemon=False
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pytest\__main__.py", line 9, in <module>
+      raise SystemExit(_console_main())
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\config\__init__.py", line 286, in _console_main
+      code = _main(prog=_get_prog_name(sys.argv))
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\config\__init__.py", line 262, in _main
+      ret: ExitCode | int = config.hook.pytest_cmdline_main(config=config)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 380, in pytest_cmdline_main
+      return wrap_session(config, _main)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 333, in wrap_session
+      session.exitstatus = doit(config, session) or 0
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 387, in _main
+      config.hook.pytest_runtestloop(session=session)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 411, in pytest_runtestloop
+      item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 118, in pytest_runtest_protocol
+      runtestprotocol(item, nextitem=nextitem)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 139, in runtestprotocol
+      reports.append(call_and_report(item, "call", log))
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 254, in call_and_report
+      report: TestReport = ihook.pytest_runtest_makereport(item=item, call=call)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 180, in _multicall
+      teardown.send(result)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\tests\conftest.py", line 91, in pytest_runtest_makereport
+      report.sections.append(("thread dump", thread_dump()))
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\tests\async_wait.py", line 134, in thread_dump
+      targets = list(threads) if threads is not None else threading.enumerate()
+- Thread-2 (process_request_thread) ident=15628 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-4 (process_request_thread) ident=47744 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-6 (process_request_thread) ident=39544 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-8 (process_request_thread) ident=44800 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-10 (process_request_thread) ident=47728 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- SimEngine ident=50428 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=17708 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=8196 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=13868 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=50728 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=41028 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=41280 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+_____________ test_readme_current_version_matches_package_version _____________
+
+    def test_readme_current_version_matches_package_version() -> None:
+        match = re.search(r"当前版本：\*\*([0-9]+\.[0-9]+\.[0-9]+)\*\*", _read("README.md"))
+        assert match, "README 缺少 `当前版本：**X.Y.Z**` 这一行"
+>       assert match.group(1) == serialpid.__version__
+E       AssertionError: assert '0.2.2' == '0.2.1'
+E         
+E         - 0.2.1
+E         ?     ^
+E         + 0.2.2
+E         ?     ^
+
+tests\test_version_consistency.py:67: AssertionError
+--------------------------------- thread dump ---------------------------------
+线程共 13 个（存活 13，已退出 0），平台 win32
+- MainThread ident=40352 daemon=False
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pytest\__main__.py", line 9, in <module>
+      raise SystemExit(_console_main())
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\config\__init__.py", line 286, in _console_main
+      code = _main(prog=_get_prog_name(sys.argv))
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\config\__init__.py", line 262, in _main
+      ret: ExitCode | int = config.hook.pytest_cmdline_main(config=config)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 380, in pytest_cmdline_main
+      return wrap_session(config, _main)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 333, in wrap_session
+      session.exitstatus = doit(config, session) or 0
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 387, in _main
+      config.hook.pytest_runtestloop(session=session)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\main.py", line 411, in pytest_runtestloop
+      item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 147, in _multicall
+      res = hook_impl.function(*args)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 118, in pytest_runtest_protocol
+      runtestprotocol(item, nextitem=nextitem)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 139, in runtestprotocol
+      reports.append(call_and_report(item, "call", log))
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\_pytest\runner.py", line 254, in call_and_report
+      report: TestReport = ihook.pytest_runtest_makereport(item=item, call=call)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_caller.py", line 197, in __call__
+      return self._hookexec(
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_manager.py", line 183, in _hookexec
+      return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+    File "C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pluggy\_execution.py", line 180, in _multicall
+      teardown.send(result)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\tests\conftest.py", line 91, in pytest_runtest_makereport
+      report.sections.append(("thread dump", thread_dump()))
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\tests\async_wait.py", line 134, in thread_dump
+      targets = list(threads) if threads is not None else threading.enumerate()
+- Thread-2 (process_request_thread) ident=15628 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-4 (process_request_thread) ident=47744 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-6 (process_request_thread) ident=39544 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-8 (process_request_thread) ident=44800 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- Thread-10 (process_request_thread) ident=47728 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "S:\language environment\py\Lib\socketserver.py", line 697, in process_request_thread
+      self.finish_request(request, client_address)
+    File "S:\language environment\py\Lib\socketserver.py", line 362, in finish_request
+      self.RequestHandlerClass(request, client_address, self)
+    File "S:\language environment\py\Lib\socketserver.py", line 766, in __init__
+      self.handle()
+    File "S:\language environment\py\Lib\http\server.py", line 438, in handle
+      self.handle_one_request()
+    File "S:\language environment\py\Lib\http\server.py", line 404, in handle_one_request
+      self.raw_requestline = self.rfile.readline(65537)
+    File "S:\language environment\py\Lib\socket.py", line 719, in readinto
+      return self._sock.recv_into(b)
+- SimEngine ident=50428 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=17708 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=8196 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=13868 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=50728 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=41028 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+- SimEngine ident=41280 daemon=True
+    File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+      self._bootstrap_inner()
+    File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+      self.run()
+    File "S:\language environment\py\Lib\threading.py", line 992, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+      time.sleep(min(remaining, slice_s))
+=========================== short test summary info ===========================
+FAILED tests/test_bug_list_consistency.py::test_stats_match_the_tables - Asse...
+FAILED tests/test_version_consistency.py::test_changelog_highest_version_matches_package_version
+FAILED tests/test_version_consistency.py::test_readme_current_version_matches_package_version
+3 failed, 590 passed, 6 skipped, 52 subtests passed in 98.87s (0:01:38)

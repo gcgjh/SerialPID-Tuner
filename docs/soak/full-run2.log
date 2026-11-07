@@ -1,0 +1,124 @@
+﻿........................................................................ [ 12%]
+........................................................................ [ 25%]
+................................ssssss.................................. [ 37%]
+.................................................................. [ 49%]
+.......................... [ 53%]
+..................................F
+[probe] 失败时刻 SimEngine 线程数=4
+[probe] thread SimEngine ident=26788 daemon=True
+  File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+    self._bootstrap_inner()
+  File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+    self.run()
+  File "S:\language environment\py\Lib\threading.py", line 992, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+    time.sleep(min(remaining, slice_s))
+
+[probe] thread SimEngine ident=46700 daemon=True
+  File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+    self._bootstrap_inner()
+  File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+    self.run()
+  File "S:\language environment\py\Lib\threading.py", line 992, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+    time.sleep(min(remaining, slice_s))
+
+[probe] thread SimEngine ident=4308 daemon=True
+  File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+    self._bootstrap_inner()
+  File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+    self.run()
+  File "S:\language environment\py\Lib\threading.py", line 992, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+    time.sleep(min(remaining, slice_s))
+
+[probe] thread SimEngine ident=42080 daemon=True
+  File "S:\language environment\py\Lib\threading.py", line 1012, in _bootstrap
+    self._bootstrap_inner()
+  File "S:\language environment\py\Lib\threading.py", line 1041, in _bootstrap_inner
+    self.run()
+  File "S:\language environment\py\Lib\threading.py", line 992, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\shehu\Desktop\串口PID\SerialPID-Tuner\pc\serialpid\sim\engine.py", line 201, in _run
+    time.sleep(min(remaining, slice_s))
+
+..................................... [ 66%]
+........................................................................ [ 78%]
+........................................................................ [ 91%]
+.................................................                        [100%]
+================================== FAILURES ===================================
+_________________ test_fifty_reconnects_do_not_grow_resources _________________
+
+win = <serialpid.gui.main_window.MainWindow(0x20074bd1200) at 0x0000020074A155C0>
+
+    def test_fifty_reconnects_do_not_grow_resources(win) -> None:
+        import tracemalloc
+    
+        import psutil
+    
+        from serialpid.gui.main_window import CHANNEL_SIM
+    
+        win._transport.setCurrentText(CHANNEL_SIM)
+        proc = psutil.Process()
+    
+        # 预热：首轮有一次性 socket / Qt 线程池分配，不计入基线
+        for _ in range(WARMUP):
+            _one_cycle(win)
+        _pump(0.3)
+        gc.collect()
+    
+        receivers_before = _receiver_counts(win)
+        handles_before = proc.num_handles()
+        threads_before = proc.num_threads()
+        started_tm = False
+        if not tracemalloc.is_tracing():
+            tracemalloc.start(10)
+            started_tm = True
+        mem_before = tracemalloc.get_traced_memory()[0]
+    
+        engines: list[weakref.ReferenceType] = []
+        for _ in range(CYCLES - WARMUP):
+            engine = win._sim_engine
+            _one_cycle(win)
+            if engine is not None:
+                engines.append(weakref.ref(engine))
+    
+        _pump(0.4)
+        gc.collect()
+        _pump(0.1)
+    
+        handles_after = proc.num_handles()
+        threads_after = proc.num_threads()
+        mem_after = tracemalloc.get_traced_memory()[0]
+        receivers_after = _receiver_counts(win)
+    
+        alive_engines = [ref for ref in engines if ref() is not None]
+        sim_threads = [
+            t for t in __import__("threading").enumerate()
+            if t.is_alive() and t.name == "SimEngine"
+        ]
+    
+        if started_tm:
+            tracemalloc.stop()
+    
+        growth_mb = (mem_after - mem_before) / (1024.0 * 1024.0)
+        print(
+            f"[probe] {CYCLES} 次重连：句柄 {handles_before}→{handles_after}，"
+            f"线程 {threads_before}→{threads_after}，Python 内存 "
+            f"{mem_before / 1048576.0:.2f}→{mem_after / 1048576.0:.2f} MB，"
+            f"信号 receivers {receivers_before}→{receivers_after}"
+        )
+        assert not alive_engines, f"{len(alive_engines)}/{len(engines)} 个 SimEngine 未被回收"
+>       assert not sim_threads, f"仿真线程残留：{[t.name for t in sim_threads]}"
+E       AssertionError: 仿真线程残留：['SimEngine', 'SimEngine', 'SimEngine', 'SimEngine']
+E       assert not [<Thread(SimEngine, started daemon 26788)>, <Thread(SimEngine, started daemon 46700)>, <Thread(SimEngine, started daemon 4308)>, <Thread(SimEngine, started daemon 42080)>]
+
+tests\test_reconnect_resources.py:155: AssertionError
+---------------------------- Captured stdout call -----------------------------
+[probe] 50 次重连：句柄 362→362，线程 44→44，Python 内存 0.00→0.13 MB，信号 receivers (1, 1, 1)→(1, 1, 1)
+=========================== short test summary info ===========================
+FAILED tests/test_reconnect_resources.py::test_fifty_reconnects_do_not_grow_resources
+1 failed, 566 passed, 6 skipped, 52 subtests passed in 68.14s (0:01:08)
