@@ -8,8 +8,9 @@ RSS 在曲线队列满载（20000 点）后稳定在 111.7 MB，属有界缓冲�
 * 每轮断开后引擎对象必须被回收（weakref 全死）；
 * Python 已跟踪内存净增长 < 1 MB；
 * 进程句柄漂移 ≤ 4、线程漂移 ≤ 2；
-* 本次新起的仿真线程在 3 s 收敛窗口内全部退出（只盯自己起的，避免把并发跑测试时
-  别的用例的线程算到自己头上，见 ``_wait_sim_threads_gone`` 的注释）；
+* **每轮引擎自己的那条线程**在 3 s 内退出（实例级判据：只看本用例手里这些
+  ``Thread`` 对象，不扫全进程的名字，见 ``_one_cycle`` 的注释与
+  ``async_wait.wait_threads_dead``）；
 * worker 三个信号的 receiver 数在 50 轮前后完全一致（Qt 重复 connect 的经典泄漏）。
 
 运行：cd pc && python -m pytest tests/test_reconnect_resources.py -q
@@ -24,11 +25,14 @@ import threading
 import time
 import weakref
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
+
+from async_wait import describe_threads, wait_threads_dead  # noqa: E402
 
 try:
     from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -81,46 +85,31 @@ def win(monkeypatch, tmp_path):
     _app().processEvents()
 
 
-def _one_cycle(win) -> None:
+def _one_cycle(win) -> threading.Thread | None:
+    """连一次、断一次；返回本轮引擎**自己的**那条线程（断开前握住）。
+
+    判据为什么要在这里握句柄：``SimEngine.stop()`` 先 ``self._thread = None``
+    再 ``join(timeout)``，断开之后引擎对象已经不认识自己的线程了，所以只有断开
+    之前那一刻能拿到"这条引擎的线程对象"。拿到它之后，断言就只看这一个对象
+    （``wait_threads_dead``），不再扫全进程的名字——别的用例同时在跑的同类线程、
+    以及 ident 复用都撞不进来。
+    """
     assert not win._worker.connected, "上一轮没有断开干净"
     win._connect_btn.click()
     _pump(0.12)
     assert win._worker.connected
-    assert win._sim_engine is not None
+    engine = win._sim_engine
+    assert engine is not None
+    thread = getattr(engine, "_thread", None)
     win._connect_btn.click()
     _pump(0.12)
     assert not win._worker.connected
     assert win._sim_engine is None
+    return thread
 
 
 def _receiver_counts(win) -> tuple:
     return tuple(win._worker.receivers(sig) for sig in _SIGNATURES)
-
-
-def _sim_thread_ids() -> set:
-    return {
-        t.ident for t in threading.enumerate()
-        if t.is_alive() and t.name == "SimEngine"
-    }
-
-
-def _wait_sim_threads_gone(expected: set, timeout: float = 3.0) -> set:
-    """等本次自己起的仿真线程退出；返回超时后仍在的那些 ident。
-
-    为什么不能直接断言"全进程没有 SimEngine 线程"：这条断言在整套用例并发跑时
-    会撞窗口——2026-11-07 卡44 复核实测，断开后引擎对象的 weakref 已全死、
-    句柄 362→362、线程 44→44、Python 内存 +0.12 MB、信号 receiver 数不变，
-    但 4 条刚收到停止信号的线程还在 ``engine.py:201 time.sleep`` 的切片里，
-    断言时刻正好落在它们退出前（线程栈已取证）。此时失败读数与"泄漏"完全矛盾。
-    因此这里只盯"本次新起的线程"，并给一个有界收敛窗口；窗口外仍活着就是真残留。
-    """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        leftover = _sim_thread_ids() & expected
-        if not leftover:
-            return set()
-        _pump(0.05)
-    return _sim_thread_ids() & expected
 
 
 def _open_handles(proc) -> int:
@@ -144,11 +133,13 @@ def test_fifty_reconnects_do_not_grow_resources(win) -> None:
 
     win._transport.setCurrentText(CHANNEL_SIM)
     proc = psutil.Process()
-    baseline_threads = _sim_thread_ids()
 
     # 预热：首轮有一次性 socket / Qt 线程池分配，不计入基线
+    engine_threads: list[threading.Thread] = []
     for _ in range(WARMUP):
-        _one_cycle(win)
+        thread = _one_cycle(win)
+        if thread is not None:
+            engine_threads.append(thread)
     _pump(0.3)
     gc.collect()
 
@@ -164,7 +155,9 @@ def test_fifty_reconnects_do_not_grow_resources(win) -> None:
     engines: list[weakref.ReferenceType] = []
     for _ in range(CYCLES - WARMUP):
         engine = win._sim_engine
-        _one_cycle(win)
+        thread = _one_cycle(win)
+        if thread is not None:
+            engine_threads.append(thread)
         if engine is not None:
             engines.append(weakref.ref(engine))
 
@@ -178,9 +171,9 @@ def test_fifty_reconnects_do_not_grow_resources(win) -> None:
     receivers_after = _receiver_counts(win)
 
     alive_engines = [ref for ref in engines if ref() is not None]
-    leftover_threads = _wait_sim_threads_gone(
-        _sim_thread_ids() - baseline_threads, timeout=3.0
-    )
+    # 实例级判据 + 有界轮询：只等本用例自己记下的这些线程对象，50 ms 一次，
+    # 3 s 内不全退出才失败（失败信息带当时的线程栈）。
+    leftover_threads = wait_threads_dead(engine_threads, timeout_s=3.0, pump=_pump)
 
     if started_tm:
         tracemalloc.stop()
@@ -191,12 +184,13 @@ def test_fifty_reconnects_do_not_grow_resources(win) -> None:
         f"线程 {threads_before}→{threads_after}，Python 内存 "
         f"{mem_before / 1048576.0:.2f}→{mem_after / 1048576.0:.2f} MB，"
         f"信号 receivers {receivers_before}→{receivers_after}，"
-        f"未退出的自起线程 {len(leftover_threads)}"
+        f"未退出的引擎线程 {len(leftover_threads)}/{len(engine_threads)}"
     )
     assert not alive_engines, f"{len(alive_engines)}/{len(engines)} 个 SimEngine 未被回收"
     assert not leftover_threads, (
-        f"3 s 收敛窗口内仍有 {len(leftover_threads)} 条本次自起的仿真线程未退出："
-        f"{sorted(leftover_threads)}"
+        f"3 s 内仍有 {len(leftover_threads)}/{len(engine_threads)} 条"
+        f"引擎自己的线程未退出（窗口外仍活着即真残留）：\n"
+        f"{describe_threads(leftover_threads)}"
     )
     assert receivers_after == receivers_before, (
         f"Qt 信号 receiver 数变化：{receivers_before} → {receivers_after}"

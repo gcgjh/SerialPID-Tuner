@@ -1,4 +1,4 @@
-"""长稳压测用例的门控（card10）+ 全进程唯一的 QApplication。
+"""长稳压测用例的门控（card10）+ 全进程唯一的 QApplication + 失败自带线程栈（卡48）。
 
 默认跳过带 ``slow`` 标记的用例，避免秒级日常回归被拖成分钟级；
 显式开启：
@@ -6,6 +6,10 @@
     python -m pytest tests/test_long_run.py --long-run -v
 
 ``slow`` 标记在此登记，避免 pytest 报 "unknown marker" 警告。
+
+卡48 起，任意用例失败时都会在失败段里追加一份「thread dump」：当时的线程列表
+与栈。它原先只是卡44 查偶发失败时临时挂的插件（dump 到 ``docs/soak/full-run2.log``
+才定的 B-12），现在转正——偶发失败最贵的是"现场"，而不是重跑一遍。
 """
 
 from __future__ import annotations
@@ -15,9 +19,17 @@ import sys
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from async_wait import thread_dump  # noqa: E402 - 必须在 sys.path 调整之后
+
 # 本机直接跑 GUI 用例时给一个不必开窗的平台；CI 里已经显式设了 xcb / offscreen，
 # setdefault 不会覆盖它。
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# card46：全量测试会构造几十个 MainWindow，若每个都按默认配置启动 HTTP API，
+# 8321 会被反复占用 / 顺延，还会在用例结束后留下监听线程。统一在测试进程里
+# 关掉自动启动；API 自己的用例显式调 ``window._api.start(port=0)``。
+os.environ.setdefault("SERIALPID_NO_API", "1")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -65,6 +77,25 @@ def pytest_collection_modifyitems(config, items) -> None:
     for item in items:
         if "slow" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    """失败时把当时的线程列表与栈挂进失败段（卡48 转正临时插件）。
+
+    为什么挂在所有失败上、而不是只给"线程/资源"用例：判断一条用例"涉不涉及线程"
+    需要人工读代码，漏判的代价正好是偶发失败最需要的那种现场。代价只是失败时多
+    打印几十行，全绿时零开销。
+
+    边界：只追加诊断，不改判定、不改退出码——红了还是红。
+    """
+    report = yield
+    if report.failed:
+        try:
+            report.sections.append(("thread dump", thread_dump()))
+        except Exception as exc:  # noqa: BLE001 - 诊断本身失败不能盖住原失败
+            report.sections.append(("thread dump", f"（线程栈获取失败：{exc}）"))
+    return report
 
 
 def pytest_sessionfinish(session, exitstatus) -> None:

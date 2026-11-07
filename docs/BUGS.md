@@ -61,7 +61,7 @@
 | F-10 | `docs/bringup.md` §3 第 2 步要求 PONG 载荷 `fw_ver=0x01`，与 `mcu/Inc/pid_app.h` 的 `PID_FW_VERSION=2`（0x02）不符；按手册核对会把自己正确的固件判成版本错 | 手册早于固件版本号上调，未同步 | 2026-11-07 改为 `fw_ver=0x02` 并加注核对来源。引证：`docs/bringup.md:146-148`（现写 `fw_ver=0x02` + "2026-11-07 核对修正"注记）、固件常量 `mcu/Inc/pid_app.h:39-40`（`PID_FW_VERSION 2u`）；提交 `0852c70`（`git log -S "fw_ver=0x02" -- docs/bringup.md`）。同源的模拟器默认值不一致另记 B-08 |
 | B-04 | `.gitignore` 与文档曾按「工作区保留 `SerialPID-Tuner.spec`」维护：忽略规则带着相关注释，五份文档把它写成与一键脚本等价的构建入口。实际该文件从未入库，打包完全由 `scripts/build.bat` / `build.sh` 的命令行参数驱动 | 文档给出了不存在的构建入口，`pyinstaller SerialPID-Tuner.spec` 首步即失败，读者容易误判「仓库漏文件」甚至自补一份 spec 造成二次污染 | 已修正：删除失效注释，改为按构建副产物忽略 `*.spec`；五份文档统一为「不以 spec 作为构建入口」。引证：`.gitignore:15-17`（`*.spec` + 说明注释）、`docs/RELEASE_CHECKLIST.md:95`、`docs/development.md:281-283`、`docs/TEST_REPORT.md:75,83-85,138-140`、`docs/CHANGELOG.md:179,185-192`、`docs/TASKS.md:134`；全库 md 已无"以 spec 为入口"表述。提交 `6871a08`（`git log -S "不以 spec 作为构建入口"`） |
 | B-03 | `docs/ITERATION.md` 勾选状态滞后：通信层 / GUI / 模拟器等已完成项仍标未完成 | 路线图未随迭代同步，快速迭代后勾选落后于代码 | 本轮已就证同步 `docs/ITERATION.md:22-25`：缩放复位并入已完成项并注明「跟随最新 / 适应全部」，链路质量统计（card28）勾为完成，仍缺的「多曲线显隐 / 错误日志落盘 / 命令级 ACK 超时」保留未勾并指向 B-05、B-07。引证：`docs/ITERATION.md:22-25`（本次改动）+ `pc/serialpid/gui/plot_panel.py:214-215`（工具条按钮）+ `pc/serialpid/link_stats.py` |
-| B-12 | `test_fifty_reconnects_do_not_grow_resources` 在并发负载下偶发失败（报"仿真线程残留 4 条"） | 断言用**进程级** `threading.enumerate()` 判"没有 SimEngine 线程"，而引擎 `stop()` 是异步收尾：负载下 4 条刚收到停止信号的线程仍在 `sim/engine.py:201` 的 `time.sleep` 切片里，断言时刻正好落在它们退出前——线程栈已取证（卡44 用临时 pytest 插件 dump 到 `docs/soak/full-run2.log`）。同时刻其余读数与"泄漏"完全矛盾：引擎 weakref 全死、句柄 362→362、线程 44→44、Python 内存 +0.12 MB、信号 receiver 数不变 | 断言收窄为"只盯本次自起的线程 + 3 s 有界收敛窗口"（`pc/tests/test_reconnect_resources.py:107 _wait_sim_threads_gone`、`:185` 断言）；窗口外仍活着即真残留。**未重跑掩盖**：同一条件（4 h 压测并行）下先复现 2 次失败、再改断言，改后全量 **567 passed / 6 skipped / 52 subtests in 64 s**（`docs/soak/full-run4.log`）。引证：`pc/tests/test_reconnect_resources.py:107,185` + 上述日志 |
+| B-12 | `test_fifty_reconnects_do_not_grow_resources` 在并发负载下偶发失败（报"仿真线程残留 4 条"） | 断言用**进程级** `threading.enumerate()` 判"没有 SimEngine 线程"，而引擎 `stop()` 是异步收尾：负载下 4 条刚收到停止信号的线程仍在 `sim/engine.py:201` 的 `time.sleep` 切片里，断言时刻正好落在它们退出前——线程栈已取证（卡44 dump 到 `docs/soak/full-run2.log`）。同时刻其余读数与"泄漏"完全矛盾：引擎 weakref 全死、句柄 362→362、线程 44→44、Python 内存 +0.12 MB、信号 receiver 数不变。**结论：产品无缺陷，坏的是测试判据** | **状态：测试判据修正，产品无缺陷**（卡48）。判据从"扫全进程的线程名"改为"本引擎自己的那条线程 `is_alive()`"：`_one_cycle` 在点「断开」**之前**握住 `engine._thread`（`stop()` 会先 `self._thread = None`，断开后引擎已不认识自己的线程，weakref 也问不了），断言用 `pc/tests/async_wait.py::wait_threads_dead` 每 50 ms 轮询一次、上限 3 s，失败信息带 `describe_threads`（名字 / ident / 卡在文件:行）。卡44 的临时 dump 插件已**转正**：`pc/tests/conftest.py::pytest_runtest_makereport` 在任意用例失败时自动追加 `thread dump`（当时线程列表与栈，滤掉 pytest 自身帧）。同批把 `pc/tests/test_comm_disconnect.py` 两处 0.5 s 固定窗口改成 2 s 轮询 + 线程栈（`test_reconnect_cycles_no_thread_growth` 也由按名字改为按线程对象比对），写法统一收在 `pc/tests/ASYNC_ASSERTIONS.md`。**未重跑掩盖**：4 h 压测并行下先复现 2 次失败再改断言（`docs/soak/full-run2.log`、`full-run4.log`）；改后本机全量**连续 10 次 593 passed / 6 skipped / 52 subtests、零失败**（Windows offscreen，在 HEAD 的干净工作树里跑，单次 94–102 s）。引证：`pc/tests/test_reconnect_resources.py::_one_cycle` 与断言、`pc/tests/async_wait.py`、`pc/tests/conftest.py`、`pc/tests/ASYNC_ASSERTIONS.md`、`docs/soak/full-run2.log` |
 
 ## 二、仍存在（开放）
 
@@ -118,7 +118,9 @@
 ## 五、开放缺陷统计与优先级（card44 复核）
 
 统计口径：只数判定为"仍存在"的 B 类与"待真机确认"的 P 类；已修复 13 条（F-01–F-10、
-B-03、B-04、B-12），有引证、可复查。card44 复核后开放项从 6 条增至 9 条；card50 收口时
+B-03、B-04、B-12），有引证、可复查。其中 **B-12 是"测试判据修正，产品无缺陷"**（卡48：
+判据改实例级 + 有界轮询，产品侧线程按 `SimEngine.stop()` 正常退出，见上表该行），
+列在已修复里只为编号留痕，不计产品缺陷。card44 复核后开放项从 6 条增至 9 条；card50 收口时
 B-10 已收敛（ESP32 主 / H750 挂起），开放 B 类降为 8 条，B-09 待 8 h 档收尾；
 另有 B-13 / B-14 两条**观察中**（见「二·A」，不计入本表）。
 

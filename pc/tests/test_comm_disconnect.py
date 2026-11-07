@@ -14,9 +14,16 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from async_wait import describe_threads, poll_until, wait_threads_dead  # noqa: E402
 from serialpid.comm import CommCore  # noqa: E402
+
+#: 断流后接收线程的收敛上限：2 s、每 50 ms 查一次（``async_wait`` 默认间隔）。
+#: 判据是"这条线程对象退出"，等不到才失败；窗口内偶发调度延迟允许，窗口外仍活着
+#: 即真残留——这个数不要往上调（调大只是把泄漏哄绿，见卡48 口径）。
+THREAD_CONVERGE_S = 2.0
 
 
 class _SilentServer:
@@ -94,11 +101,12 @@ def test_idle_timeout_drops_and_thread_exits() -> None:
 
         thread = core._thread
         assert thread is not None, "线程句柄丢失"
-        # 回调先于线程 return 触发，检查存活要留一个收敛窗口（并发负载下尤其明显）
-        deadline2 = time.monotonic() + 0.5
-        while thread.is_alive() and time.monotonic() < deadline2:
-            time.sleep(0.01)
-        assert not thread.is_alive(), "断流后接收线程未退出（线程泄漏）"
+        # 回调先于线程 return 触发，所以判据必须是有界轮询而不是即时断言。
+        leftover = wait_threads_dead([thread], timeout_s=THREAD_CONVERGE_S)
+        assert not leftover, (
+            f"{THREAD_CONVERGE_S:g} s 内接收线程未退出（线程泄漏）：\n"
+            f"{describe_threads(leftover)}"
+        )
 
         cpu = time.process_time() - cpu0
         assert cpu < 0.2, f"忙等 CPU 过高: {cpu:.3f}s"
@@ -110,18 +118,21 @@ def test_idle_timeout_drops_and_thread_exits() -> None:
 def test_reconnect_cycles_no_thread_growth() -> None:
     srv = _SilentServer()
     core = CommCore(idle_timeout=5.0)
-    base = {t.name for t in threading.enumerate()}
+    base = {t for t in threading.enumerate() if t.is_alive()}
     try:
         for _ in range(5):
             assert core.open("tcp", f"127.0.0.1:{srv.port}")
             core.close()
 
-        time.sleep(0.1)
-        alive = [
-            t for t in threading.enumerate()
-            if t.is_alive() and t.name not in base
-        ]
-        assert alive == [], f"重连后线程泄漏: {[t.name for t in alive]}"
+        def _extra_alive() -> list[threading.Thread]:
+            return [t for t in threading.enumerate() if t.is_alive() and t not in base]
+
+        # 按线程**对象**比，不按名字比：名字会被新线程复用，对象不会。
+        poll_until(lambda: not _extra_alive(), THREAD_CONVERGE_S)
+        alive = _extra_alive()
+        assert alive == [], (
+            f"重连后线程泄漏：\n{describe_threads(alive)}"
+        )
     finally:
         core.close()
         srv.close()
@@ -146,10 +157,11 @@ def test_drop_then_reconnect_keeps_new_connection() -> None:
         assert connected[-1] == (False, "timeout")
         thread = core._thread
         assert thread is not None
-        deadline2 = time.monotonic() + 0.5
-        while thread.is_alive() and time.monotonic() < deadline2:
-            time.sleep(0.01)
-        assert not thread.is_alive(), "断流后接收线程未退出（线程泄漏）"
+        leftover = wait_threads_dead([thread], timeout_s=THREAD_CONVERGE_S)
+        assert not leftover, (
+            f"{THREAD_CONVERGE_S:g} s 内接收线程未退出（线程泄漏）：\n"
+            f"{describe_threads(leftover)}"
+        )
 
         # 第二轮：重连，旧线程收尾不得关掉新连接
         assert core.open("tcp", f"127.0.0.1:{srv2.port}")
