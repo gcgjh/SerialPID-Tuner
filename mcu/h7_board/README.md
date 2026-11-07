@@ -91,9 +91,20 @@ cd ..\..
   `verified 16900 bytes`，与 ELF 一致。
 - 运行：COM3 115200 连续 3 s 收到 62 帧 TELEMETRY（约 20.6 帧/s），`t_ms` 递增，
   SP/PV/OUT 均为 0（仿真对象未给阶跃，符合预期）。
-- **未通过项**：发 PING（原始黄金帧 `AA550001C07077777777`）没有 PONG。
-  SWD 读回 `USART1->CR1 = 0x0000812D`（UE/RE/TE/RXNEIE 全开）、`CR3 = 1`（EIE 开），
-  说明 MCU 侧接收已使能；但 PA10 没有收到任何字节。下一步要查：
-  WCH-Link/CH340 的 TXD 是否真的接到 PA10、两端 GND 是否共地。
-  在 RX 通之前，八步第 2 步（PING/PONG）不能判定通过。
+- **PING 复测的归因修正（2026-11-07 19:45）**：当时发 PING 用的 `COM5` 实际是
+  `VID:PID=1A86:7523`（CH340G），抓到的是 ESP-IDF 启动日志 `I (533) esp_image: ...`，
+  **对面是一块 ESP32 板，不是 H750**。因此"PA10 没收到字节"不能作为 H750 USART1 RX
+  失效的证据，也不再据此要求检查 CH340 的 TXD/共地。H750 的串口是 WCH-Link 复合设备
+  枚举出的 `COM3`（`VID:PID=1A86:8011`）。
+- **固件侧已修两处**（尚未烧录复测）：
+  1. `Core/Src/board.c` 的 `MX_USART1_UART_Init()` 显式 `__HAL_RCC_USART1_CONFIG(RCC_USART1CLKSOURCE_D2PCLK2)`。
+     H7 的 `USART1SEL` 是 3 位，若残留 6/7 保留值，HAL `UART_SetConfig` 返回 `HAL_ERROR`，
+     固件死在 `Error_Handler()`，现象是 UART 完全不工作。
+  2. `mcu/Src/main_example.c` 启动接收改为 `HAL_UART_AbortReceive_IT()` → `HAL_UART_Receive_IT()`，
+     并检查返回值；失败直接 `Error_Handler()`，不再静默丢返回值。
+  改后 SIM 重编：FLASH 16,948 B / 12.93%，RAM 17,520 B，`warnings=0`。
+- **当前阻塞**：WCH-Link 已从设备列表消失（`list_ports=[]`），无法烧录这版固件。
+  插回 `1A86:8011` 后按 `flash.ps1 -Interface cmsis-dap` 重烧，再跑 §3 第 1–3 步。
+  在此之前，八步第 2 步（PING/PONG）仍不能判定通过。
+
 

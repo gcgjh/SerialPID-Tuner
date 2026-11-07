@@ -101,6 +101,12 @@ void MX_GPIO_Init(void)
 
 void MX_USART1_UART_Init(void)
 {
+    /* 明确把 USART1 的时钟源钉到 APB2(PCLK2)。H7 的 RCC_D2CCIP2R 里
+     * USART1SEL 是 3 位，上电/前一份固件可能留下 6/7 这类保留值；
+     * HAL 的 UART_SetConfig 检查到 >5 会直接返回 HAL_ERROR，
+     * 现象就是卡在 Error_Handler、UART 完全不工作。 */
+    __HAL_RCC_USART1_CONFIG(RCC_USART1CLKSOURCE_D2PCLK2);
+
     huart1.Instance          = USART1;
     huart1.Init.BaudRate     = 115200U;
     huart1.Init.WordLength   = UART_WORDLENGTH_8B;
@@ -109,6 +115,9 @@ void MX_USART1_UART_Init(void)
     huart1.Init.Mode         = UART_MODE_TX_RX;
     huart1.Init.HwFlowCtl    = UART_HWCONTROL_NONE;
     huart1.Init.OverSampling = UART_OVERSAMPLING_8;
+    huart1.gState            = HAL_UART_STATE_RESET;
+    huart1.RxState           = HAL_UART_STATE_RESET;
+
     if (HAL_UART_Init(&huart1) != HAL_OK) {
         Error_Handler();
     }

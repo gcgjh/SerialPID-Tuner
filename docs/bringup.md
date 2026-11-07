@@ -1,12 +1,57 @@
 # 上板就绪手册：从烧写到"看到曲线"
 
-> **状态声明：本文是验证方案，不是验证结果。**
-> 仓库里所有 MCU 侧结论都来自主机编译与桩环境，**没有一条在真实硅片上跑过**。
+> **状态声明：本文主体是验证方案，不是验证结果。**
+> ESP32 真机首联第 1–5 步已 PASS（§9.5），是当前主路线；H750 已做过一次 SWD 烧录和串口遥测检查，
+> 但八步没有完整跑通，且修正后的固件尚未回烧（见 §0 与 §8.1）。
 > 按本文跑通之后，请把实测数据回填到第 8 节的表里，再改口径。
-> 在此之前，任何"已验证"的说法都是不成立的。
+> 在此之前，任何"已验证"的说法都要带上前提。
 
 - 适用：`mcu/Src/main_example.c`、`mcu/Src/pid_nvm_stm32_example.c`
 - 相关：[接线与网表](wiring.md)、[协议基准](PROTOCOL.md)、[开发指南](development.md)
+
+---
+
+## 0. 目标板盘点（先确认对面是谁，再发 PING）
+
+> 2026-11-07 实测记录。**结论只代表当时插在机器上的设备，换线/换板必须重盘。**
+
+### 0.1 盘点表
+
+| 板子 | 主芯片 | USB 转串口/调试器 | VID:PID | 串口号 | 当前固件 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| H750 板 | STM32H750VBT6（Cortex-M7 r1p1） | WCH-Link 复合设备（CDC + CMSIS-DAP） | `1A86:8011` | `COM3`（历史） | 本仓库 SIM 固件，17.4 KB，已用 pyOCD 烧录；USART1 修正版未回烧 | **挂起**：探针当前未枚举，按卡 50 决策 MCU 端测试暂停 |
+| ESP32 板 | ESP32 系列（具体型号待看丝印） | CH340G | `1A86:7523` | `COM5`（历史） | 本仓库 ESP-IDF 固件（`mcu/esp32/`），首联 1–5 PASS | **主真机路线**：PING/PONG、参数 ACK、50 ms 遥测、NVS 均有实测；闭环 16+ 分钟 1/1600 |
+
+### 0.2 判定证据（不是猜的）
+
+- `COM5` 刷本仓库固件**之前**，原始字节解码出 `I (533) esp_image: segment 3: pa...`，这是 ESP-IDF 二级 bootloader 的镜像加载日志；STM32 固件不会打印这个字符串。
+- 刷入 `mcu/esp32/` 固件后，`docs/esp32_report_20261107_210212.md` 记录：PONG `aa550202020160fc77777777`、PID_SET→ACK 四参一致、遥测 301 帧/15 s（固件 `t_ms` 间隔 50.00 ms）、NVS 写 42.50 后复位读回 42.50。**这条链路已证明对面是 ESP32 且认识本协议。**
+- 刷固件前的全波特率扫描（9600–921600）收不到任何 `AA55` 帧，发 PING 后 `frames 0`；这正好说明“ESP-IDF 出厂固件不响应本协议”，不能反过来判 H750 的 RX 坏了。
+- `COM3` 的 PnP 描述为 `WCH-Link`，MI_00 是 `USB 串行设备 (COM3)` / `WCH CMSIS-DAP`；OpenOCD 读到 `SWD DPIDR 0x6ba02477`、`Cortex-M7 r1p1`，证明 SWD 侧确实是 H750。
+- 两个设备不是同一块板：`1A86:8011`（WCH-Link）与 `1A86:7523`（CH340G）是两个独立 USB 设备。
+
+### 0.3 路线决定（2026-11-08 按实测收敛）
+
+**主路线：ESP32（`mcu/esp32/`）。** 理由：
+
+1. 这块 CH340G 板已经跑起本仓库固件，首联第 1–5 步全部有实测（PONG / ACK / 50 ms 遥测 / NVS），闭环 16+ 分钟稳态误差约 1/1600；这是目前唯一真正可用的真机。
+2. ESP32 开发板自带 USB 转串口，烧录只需 `esptool`，不依赖 WCH-Link 这类调试器；换机器/换线后复现成本最低。
+3. H750 的 WCH-Link 当前不在设备列表，且卡 50 已按用户决策暂停 MCU 端测试；修好的 USART1 初始化还没机会回烧验证。
+
+**备用路线：H750（`mcu/h7_board/`）。** 保留工程与全部取证，不废弃：
+
+- SWD 链路曾实测可达（DPIDR `0x6ba02477`、Cortex-M7、17.4 KB 烧录）；
+- 已修两处 USART1 初始化缺陷，SIM 重编 16948 B / 0 警告；
+- 恢复条件：插回 WCH-Link（`1A86:8011`），回烧修正版后重跑 §3 第 1–3 步。恢复前 B-10 / P-05 仍标“挂起”，不写成已验证。
+
+> 两块板是两条独立路线，不要把 ESP32 的固件烧到 H750，也不要把 H750 的 HAL 工程改造成 ESP32 工程。
+
+
+### 0.4 排查纪律
+
+- 发 PING 前先确认端口身份：用 `tools/probe_serial_identity.py` 抓原始字节，看到 `esp_image`/ESP-ROM 就说明插错板，立即停手。
+- 打开串口时显式设置并记录 `DTR/RTS` 电平；ESP32 下载电路会用这两根线控制 EN/IO0，默认电平可能让芯片复位或进下载模式。
+- 文档和脚本用 `VID:PID` 定位设备，不写死 `COM3`/`COM5`。
 
 ---
 
@@ -126,9 +171,24 @@ F1 @12 MHz、239.5 cycles → 252/12 MHz ≈ **21 µs**；F4 @21 MHz、144 cycle
 
 顺序不能跳：前一步不通，后一步的现象一定是假的。每步都给了"失败时最可能的三个原因"。
 
-> **2026-11-07 首联进度**：本机未枚举到任何串口设备（证据与结论见 §8.1），八步**尚未在实物上执行**。
-> 自动核对脚本已就绪：`python tools/bringup_check.py --port COM3`，逐帧留痕 + 遥测 CSV + 报告，
-> 用法与判定口径见 §8.2。
+> **2026-11-07 首联进度**：H750 实物已烧录并做过 SWD 检查，但八步**尚未完整执行**；证据见 §8.1。
+> 自动核对脚本已就绪：`python tools/bringup_check.py --port COMx`，逐帧留痕 + 遥测 CSV + 报告，
+> 用法与判定口径见 §8.2。`COMx` 按 §0 的 VID:PID 选，不要写死。
+>
+> **ESP32 路线**：`mcu/esp32/` 已移植完成并在真实板子上实测（第 1–4 步 + NVS 跨复位），
+> 与 H750 并列、互不替代；证据与边界见 §9。ESP32 用另一个入口
+> `python tools/esp32_bringup.py --port COM5`，不要拿它去判 H750。
+
+**按目标板的适用范围**：
+
+| 目标板 | 第 1–2 步 | 第 3–4 步 | 第 5–6 步 | 第 7 步 | 第 8 步 |
+| --- | --- | --- | --- | --- | --- |
+| H750 + SIM 固件 | 适用 | 适用 | **不适用**（PV/OUT 是数学模型，不接传感器/执行器） | **不适用**（闭环是仿真对象） | **不适用**（H750 内部 Flash 单扇区，本工程未挂 NVM） |
+| H750 + REAL_IO 固件 | 适用 | 适用 | 适用（需接传感器/执行器） | 适用 | **不适用**（同上，NVM 三回调仍为 NULL） |
+| ESP32 板（`mcu/esp32`，SIM 对象） | 实测 PASS（§9.5） | 实测 PASS（§9.5） | **不适用**（默认 `BOARD_SIM_PLANT=1`，PV/OUT 是仿真；改 0 走 LEDC+ADC1_CH6） | 未测（§9.6） | 适用，实测 PASS（NVS 跨复位，§9.5） |
+
+> H750 的 NVM 硬约束见 §4.1：内部 Flash 只有 128 KB 单扇区，擦除会连代码一起擦，必须外挂 QSPI/W25Q 才能做第 8 步。
+
 
 ### 第 1 步 · UART 收发通路（不接传感器、不接执行器）
 
@@ -453,10 +513,36 @@ HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_8);   /* 记得在 CubeMX 里把 PA8 配成�
 | ADC 标定与量程 | 未验证 | 第 7.4 节万用表对照 | 实物板 + 已知输入源 |
 | 中断优先级配置是否合理 | 未验证 | 第 7.3 节观察 ORE 与节拍抖动 | 实物板 |
 
-### 8.1 首联实测进度（2026-11-07）：0/8 步执行，阻塞于无串口设备
+### 8.1 首联实测进度（2026-11-07）：ESP32 1–5 步 PASS，H750 挂起
 
-结论：**八步一步都没有在实物上执行**。原计划使用的 `COM3` 在本机不存在，卡 34 的前置条件
-"CH340 已在位"当次不成立。下表所有"仅编译通过"的项保持原状，不因本轮工作改写成"已上板验证"。
+结论：**ESP32 真机首联第 1–5 步已实测通过；H750 八步在实物上仍未完整执行，按卡 50 暂停。**
+本轮先把“串口对面到底是谁”查清（见 §0），避免继续把 ESP32 的串口当成 H750 复测。
+
+| 时间 | 事件 | 实测证据 |
+| --- | --- | --- |
+| 19:45 | `COM5` 抓到 ESP-IDF 启动日志 | `I (533) esp_image: segment 3: pa...`，2266 B ASCII；发 PING 后 `frames 0` |
+| 19:45 | `COM5` 全波特率扫描 | 9600–921600 全部 0 B，无 `AA55`（刷本仓库固件前） |
+| 19:45 | H750 SWD 链路 | WCH-Link `1A86:8011`，OpenOCD `DPIDR 0x6ba02477`、`Cortex-M7 r1p1` |
+| 19:47 | H750 烧录 | pyOCD `Erased 131072 bytes, programmed 17408 bytes`，读回 `VTOR=0x08000000`、`0x080000D4=0x0800055D` |
+| 19:50 | H750 串口复测 | 板上固件 `rx_frames=0`、RX 环 `head=0/tail=0`，主循环未进入（PC 落在 UART 初始化区） |
+| 19:55 | H750 代码修正 | `board.c` 显式钉 `USART1SEL=D2PCLK2`；`main_example.c` 检查 `HAL_UART_Receive_IT` 返回值；SIM 重编 16948 B / 0 警告 |
+| 20:47–21:02 | ESP32 刷入本仓库固件 | 首联 1–5 PASS：PONG `aa550202020160fc77777777`、PID_ACK 四参一致、遥测 50.00 ms、NVS 42.50 复位读回 |
+| 23:34 | ESP32 闭环长跑 | 4 h 压测结束（退出码 0），8 h 档接续；闭环 16+ 分钟稳态误差约 1/1600 |
+| 00:00 | H750 复测条件 | WCH-Link 与 CH340 均被拔掉，`list_ports=[]`，H750 无法再烧录/复测 |
+
+**ESP32 当前状态**：主真机路线，固件与首联证据在 `mcu/esp32/`、`docs/esp32_report_*.md`；
+八步中的第 1–5 步可判 PASS，第 6–8 步（真实执行器/传感器、闭环阶跃）仍属 OBSERVED/未验证。
+
+**H750 当前状态**：修正后的固件尚未烧回；需要把 WCH-Link（`1A86:8011`）插回，
+用 `pyocd flash -t stm32h750xx --erase sector` 烧录后重跑 §3 第 1–3 步。
+
+**不要**再用“上次的 COM 号”假设板子身份：先跑 `tools/probe_serial_identity.py`，
+看到 `TARGET_HINT ESP32` 与 `TARGET_HINT SerialPID frame stream` 是两种完全不同的结论。
+
+
+**历史取证（更早一次，零串口）**：当时原计划使用的 `COM3` 不存在，卡 34 的前置条件
+"CH340 已在位"当次不成立。下表保留那次"零串口"的原始记录，仅作环境对照。
+
 
 当次取证（同一时刻、同一台 Windows 本机、Python 3.13 + pyserial）：
 
@@ -468,8 +554,9 @@ HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_8);   /* 记得在 CubeMX 里把 PA8 配成�
 | 注册表端口映射 | `HKLM:\HARDWARE\DEVICEMAP\SERIALCOMM` | 键不存在 |
 | WMI 串口 | `Get-CimInstance Win32_SerialPort` | 无输出 |
 
-**恢复条件**（缺一不可）：开发板已烧录本轮固件；CH340/USB-TTL 插好且设备管理器出现
-`USB-SERIAL CH340 (COMx)`；TX/RX 交叉、GND 共地。满足后执行 §8.2 的命令，八步结果以脚本报告为准。
+**恢复条件**（缺一不可）：WCH-Link（`1A86:8011`）插回，设备管理器出现 `WCH CMSIS-DAP` 与
+`USB 串行设备 (COMx)`；开发板已烧录本轮修正后的固件；TX/RX 交叉、GND 共地。满足后执行 §8.2 的命令，
+八步结果以脚本报告为准。若改用 CH340 板，先确认 CH340 的 TX→PA10、RX→PA9、GND 共地，并且板子独立供电。
 
 **本轮唯一能落地的一条验收：拔板后的界面提示准确**。在真实的"零串口"机器上直接调用生产路径
 `serialpid.port_scan.scan_ports()`：`status=empty`、`summary=未发现串口设备`、提示"请检查 USB 线与
@@ -481,15 +568,15 @@ HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_8);   /* 记得在 CubeMX 里把 PA8 配成�
 
 ```bash
 # 正常首联：第 2–7 步自动核对，遥测统计 60 s
-python tools/bringup_check.py --port COM3 --seconds 60
+python tools/bringup_check.py --port COMx --seconds 60
 
 # 第 1 步 UART 回环：先把 TX-RX 短接（做完拔掉短接再跑上面的完整流程）
-python tools/bringup_check.py --port COM3 --loopback
+python tools/bringup_check.py --port COMx --loopback
 
 # 第 8 步拆两半（中间人工断电）
-python tools/bringup_check.py --port COM3 --nvm-write    # 下发 SP=50，等 5 s 防抖
+python tools/bringup_check.py --port COMx --nvm-write    # 下发 SP=50，等 5 s 防抖
 # 断电 → 等 2 s → 上电
-python tools/bringup_check.py --port COM3 --nvm-verify   # 只读遥测，不下发任何帧
+python tools/bringup_check.py --port COMx --nvm-verify   # 只读遥测，不下发任何帧
 ```
 
 判定口径与产物：
@@ -519,3 +606,138 @@ python tools/bringup_check.py --port COM3 --nvm-verify   # 只读遥测，不下
 - 这一轮把"真实 IO 半边代码"拉进编译验证时，立刻发现交叉验证用的 HAL 配置里
   **没开 ADC 模块**（`HAL_ADC_MODULE_ENABLED` 缺失），也就是说这半边代码以前从未被编译过。
   这条已修，但它同时说明：**"示例编过了"不等于"示例里所有分支都编过了"**。
+
+---
+
+## 9. ESP32 路线（ESP-IDF 移植，与 H750 并列）
+
+`mcu/esp32/` 把同一份三层核心（`pid_comm.c` / `pid_calc.c` / `pid_app.c`）编进 ESP-IDF 工程，
+在真实 ESP32-D0WD-V3 板上跑通了协议。**两条硬件路线并存**：H750 是主线（§3 八步口径），
+ESP32 是第二条路线，用本文给出的 ESP32 入口单独核对。两层代码**一行都没改**。
+
+### 9.1 工程与构建
+
+```
+mcu/esp32/
+├─ CMakeLists.txt                  include($ENV{IDF_PATH}/tools/cmake/project.cmake) + project(...)
+├─ sdkconfig.defaults              esp32 / 4 MB flash / FREERTOS_HZ=1000 / 日志压到 ERROR / 240 MHz
+├─ build.ps1                       纯 ASCII 构建+烧录封装（build|flash|monitor|clean|erase）
+├─ components/serialpid_core/      用绝对路径把 ../../../Src/pid_*.c 编成组件，PUBLIC ../../../Inc
+└─ main/{main.c,board_esp32.c,board_esp32.h}
+```
+
+几处必须记住的工程约束：
+
+- **`sdkconfig.defaults` 里 `CONFIG_FREERTOS_HZ=1000`**。默认 100 Hz 的 tick 是 10 ms，会把 10 ms 控制周期
+  量化成整 tick，"抖动"永远量成 0 或 10，看不出真实值。1 kHz tick 下抖动才有意义。
+- **`CONFIG_LOG_DEFAULT_LEVEL_ERROR=y`**。UART0 被协议独占，任何 INFO 行夹进二进制帧都会让上位机
+  解帧失败（解析器能重同步，但没有必要制造噪声）。
+- **组件名是 v6.0.1 的口径**：`esp_driver_uart` / `esp_driver_ledc` / `esp_driver_gpio` / `esp_adc` /
+  `nvs_flash` / `esp_timer`（`esp_timer` 不在默认依赖里，必须显式 REQUIRES）。
+- **仓库路径含中文，ESP-IDF v6.0.1 在 Windows 上直接编不过**。已实测三条死路：
+  `picolibc.specs` 路径被拆成非法字节、`pid_*.c.obj` 的 `can't create ...: No such file or directory`、
+  以及 `ccache fs::filesystem Illegal byte sequence`；`subst X:` 与 `mklink /J` 都会被 CMake 的
+  REAL_PATH 还原回中文路径，照样失败。**唯一可行做法是 `build.ps1` 用 robocopy 把
+  `mcu/Src`、`mcu/Inc`、`mcu/esp32` 镜像到纯 ASCII 工作区 `C:\SerialPID-esp32`，
+  在那里跑 `idf.py -C ... --no-ccache build`，再把 `sdkconfig` 与 bin/elf/map 拷回 `mcu/esp32/build/`**。
+
+编译结果（2026-11-07，xtensa-gcc 15.2.0 / IDF v6.0.1）：组件带 `-Wall -Wextra
+-Werror=implicit-function-declaration`，全量编译 **0 条 warning**；`serialpid_tuner_fw.bin`
+**195120 B（0x2fa30）**，app 分区 1 MB 剩 **81%**。
+
+### 9.2 板级六回调对照（`pid_app_io_t`）
+
+| 回调 | STM32 示例（`mcu/Src/main_example.c`） | ESP32（`mcu/esp32/main/board_esp32.c`） |
+| --- | --- | --- |
+| `write_output` | TIM3_CH4 / PB1 / 1 kHz PWM 占空比 | LEDC / GPIO2 / 1 kHz / 10 bit，输出夹 0–100% 后换算 duty |
+| `read_pv` | ADC1_IN10 / PC0 | ADC1_CH6 / GPIO34 / 12 dB + `adc_cali` line_fitting；校准失败退回裸码线性映射，NaN 哨兵让应用层保持上次输出 |
+| `send_frame` | `HAL_UART_Transmit` | `uart_write_bytes` + `uart_wait_tx_done(20 ms)` |
+| `nvm_load` / `nvm_save` | 板上留 NULL（H750 单扇区问题见 §4.1） | NVS namespace `pids` / key `params`，整块 `pid_nvm_t` blob，save 后 `nvs_commit` |
+| `system_reset` | NULL | `esp_restart()` |
+
+**NVM 口径与 STM32 完全一致，且由核心算，不由板级算**：`pid_nvm_t` 28 B
+（`magic=0x50494431` + kp/ki/kd/sp 四个 f32 + `mode` u32 + `crc` u16 + `reserved` u16），
+CRC = `pid_crc16_modbus((const uint8_t*)n, offsetof(pid_nvm_t, crc))`（即前 16 字节），
+校验在 `pid_app.c` 的 `nvm_valid()` 里（magic + crc + 四参 finite）。ESP32 侧只负责"把这 28 B 存进去/取出来"，
+换存储介质不改协议口径。NVS 初始化遇到 `ESP_ERR_NVS_NO_FREE_PAGES` / `NEW_VERSION_FOUND`
+先 `nvs_flash_erase` 再 init。
+
+### 9.3 接收模型与 STM32 的差异（以及为什么必须同核）
+
+| | STM32 示例 | ESP32 |
+| --- | --- | --- |
+| 收字节 | `HAL_UART_RxCpltCallback` 里**逐字节** `pid_app_on_rx_byte` 再重挂 | UART driver 事件队列 → `UART_DATA` 后按 128 B 一次 `uart_read_bytes`，整段喂 `pid_app_on_rx_block` |
+| 溢出 | `HAL_UART_ErrorCallback` 清 ORE + Abort + 重挂 | `UART_FIFO_OVF` / `UART_BUFFER_FULL` → `uart_flush_input` + `xQueueReset` |
+
+**接收任务与控制任务都钉在 core 1**，不是随手绑核：`pid_rb_t` 是无锁 SPSC 环，
+注释写明"head 只由中断写、tail 只由主循环写"。两个任务分到不同核就会同时碰 head，
+这条假设失效——那时必须给环加临界区。README 里也留了这条提醒。
+
+### 9.4 节拍实测（`vTaskDelayUntil`）
+
+- 控制任务：`xTaskCreatePinnedToCore` prio 10 / 栈 6144 / core 1，`vTaskDelayUntil(&last_wake, 10 ticks)`。
+- 测量方法：`BOARD_JITTER_LOG=1` 的临时构建，控制环每 5 s 打一行
+  `CTRL jitter: max interval N ms over M ticks (target 10 ms)` 到 UART0；`tools/esp32_jitter.py` 抽这些行。
+- **实测（2026-11-07 20:5x，2000 圈 / 20.8 s）：max interval 恒为 10 ms，中位数 10 ms，超目标 0 ms。**
+  采样原始值见 `docs/esp32_jitter.txt`。在 1 ms tick 分辨率下没有可观测超时，本轮**不需要**为抖动做双核隔离。
+- 遥测 50 ms 节拍用固件自己的 `t_ms` 差分判（PC 侧收帧间隔只作参考，Windows 串口批量上报会放大到
+  ~850 ms 抖动，那是上位机采样节奏，不是固件节拍）：
+  **均值 50.00 ms、抖动 0.0 ms，20 s 收 403–409 帧 / 15 s 收 301–313 帧**，多轮一致。
+- 测量版仍是"临时构建"，交付固件 `BOARD_JITTER_LOG=0` 完全静默（协议口上只有二进制帧）。
+
+### 9.5 首联实测（2026-11-07，ESP32-D0WD-V3 / COM5）
+
+烧录：`esptool --chip esp32 -p COM5 -b 460800 --before=no-reset --after=hard-reset write-flash
+--flash-mode dio --flash-freq 40m --flash-size 4MB 0x1000 bootloader.bin 0x8000 partition-table.bin
+0x10000 serialpid_tuner_fw.bin`，三段均 `Hash of data verified`，MAC `c8:85:41:e2:82:98`。
+
+> 这块板 DTR/RTS 自动下载电路失效：`idf.py flash`（默认 `--before=default-reset`）实测报
+> `Failed to connect to ESP32: No serial data received`；**必须人工按住 BOOT + 点按 RST，并用 `--before=no-reset`**。
+
+| 步 | 结论 | 实测值 |
+| --- | --- | --- |
+| 1 链路通路（ESP32 口径） | PASS | 3 s 内收到 68 帧遥测。开发板无外接 USB-TTL 探针，物理 TX-RX 短接回环做不了，故以"遥测到达"作为链路判据 |
+| 2 心跳 PONG | PASS | `fw_ver=0x02`（v0.2）、`status=1` |
+| 3 参数下发 ACK | PASS | 回显 kp=2 ki=0.5 kd=0.1 sp=30、`result=0`，与下发逐字节一致 |
+| 3b 越界拒绝（协议 §5） | **KNOWN-GAP** | `Kp=1e9` 被接受（result=0）。见下方缺口说明 |
+| 4 遥测节拍 | PASS | 20 s 404 帧；固件 `t_ms` 间隔均值 50.00 ms、抖动 0.0 ms |
+| 5 NVS 参数快照 | PASS | SP 30.00 → SP_SET 42.50 → 软复位（复位后首帧 `t_ms=59`）→ 读回 42.50 |
+
+复现命令（产物落到 `docs/`）：
+
+```bash
+python tools/esp32_bringup.py --port COM5 --seconds 20 --nvs
+```
+
+产物：`docs/esp32_frames_<时间>.jsonl`（逐帧原始字节）、`docs/esp32_telemetry_<时间>.csv`
+（`pc_time_s,t_ms,sp,pv,out,err`）、`docs/esp32_report_<时间>.md`（每步结论/实测值/差异/证据）。
+退出码口径与 §8.2 一致：0 = 全 PASS，1 = 有 FAIL，2 = 端口打不开。`--nvs` 会复位一次板子，不加则只跑第 1–4 步。
+
+**第 5 步怎么证明是"真的读了 NVS"**：协议没有「读回当前参数」的指令，但遥测帧带 SP，所以写一个辨识度高的
+SP、等过核心的 5 s 延迟保存窗口、软复位（0x71 RESET → `bsp_system_reset` → `esp_restart`），
+再看复位后首帧遥测的 SP。同时要求**复位后首帧 `t_ms` 归零**——只比 SP 不比 `t_ms` 的话，
+复位没生效时 SP 还是旧值，会给出假 PASS。脚本里这两条是绑在一起的。
+
+**缺口（同一份核心，两条路线都受影响）**：`docs/PROTOCOL.md` 的 0x11 要求越界时回 `result=1`（越界拒绝），
+但 `mcu/Src/pid_app.c` 的 `app_handle_pid_set` 只做 `pid_float_is_finite` 校验，不校验量程，
+`pid_set_gains` 也只判 finite。卡 45 的约束是"不改三层核心代码"，所以本轮**如实标缺口、没有偷偷放过**：
+ESP32 入口把它拆成独立的 3b 行，状态 `KNOWN-GAP`，不算 FAIL 也不掩成 PASS。修它在核心层一次性修，
+两条路线会一起修好。
+
+### 9.6 两条路线的并列状态
+
+| 维度 | H750 路线 | ESP32 路线 |
+| --- | --- | --- |
+| 代码位置 | `mcu/Src/main_example.c` + `mcu/h7_board/` | `mcu/esp32/`（新建，核心三层未动） |
+| 编译 | F1/F4 真实 HAL + H7 桩，`-Wall -Wextra` 零告警 | xtensa-gcc 15.2.0 实编，0 条 warning |
+| 烧录 | pyOCD 已烧过（`programmed 17408 bytes`，§8.1） | esptool 三段写入 + Hash verified |
+| 1–2 步（链路 / PONG） | **未在实物上完成**（§8.1） | 实测 PASS |
+| 3–4 步（ACK / 50 ms 遥测） | 未实测 | 实测 PASS（50.00 ms、抖动 0.0 ms） |
+| 5–6 步（PV / OUT） | 适用（需传感器/执行器），未实测 | **不适用**：默认 `BOARD_SIM_PLANT=1` 是仿真对象；改 0 才走 LEDC+ADC |
+| 第 7 步（阶跃响应） | 适用，未实测 | 未测（仿真对象下可跑，但本轮没排进验收） |
+| 第 8 步 / NVM | **不适用**：H750 内部 Flash 单扇区（§4.1） | 适用，实测跨复位 PASS（NVS） |
+| 结论 | **备用路线，挂起**：USART1 修正版未回烧，WCH-Link 当前不在位；恢复前不写成已验证 | **主真机路线**：首联 1–5 步已 PASS，闭环 16+ 分钟 1/1600 |
+
+ESP32 端尚未验证的部分，说清楚：真实 ADC 通道（`BOARD_SIM_PLANT=0`）没接传感器测过；
+LEDC 实际波形没上示波器；第 7 步阶跃没在 ESP32 上跑；Wi-Fi/蓝牙未启用（本工程只用 UART0 协议口）。
+

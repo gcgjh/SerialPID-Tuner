@@ -388,7 +388,11 @@ void PID_Example_Init(void)
      * CubeMX 对应项：Connectivity > USART1 > NVIC Settings >
      *               "USART1 global interrupt" 勾选，Preemption Priority = 3
      *               （优先级怎么定见 docs/bringup.md §2.3） */
-    (void)HAL_UART_Receive_IT(&huart1, &g_rx_byte, 1u);
+    (void)HAL_UART_AbortReceive_IT(&huart1);
+    if (HAL_UART_Receive_IT(&huart1, &g_rx_byte, 1u) != HAL_OK) {
+        /* 真机首联必须能看见这一条；静默失败会表现为 rx_frames 永远 0 */
+        Error_Handler();
+    }
 #if PID_EXAMPLE_USE_TIM6
     /* CubeMX 对应项：Timers > TIM6 > Mode = Activated，
      *               Prescaler = 71 / Counter Period = 999（1 kHz 更新中断），
