@@ -11,9 +11,10 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
 应用层，以及 STM32 HAL 集成示例。
 
 > 协议字节布局已冻结，见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)（v1.0）。
-> 当前版本：**0.2.1**（离线闭环 + 内置模拟器体验版）：PC 全链路、内置模拟器与
-> 帮助 / 引导齐备，MCU 主机侧离线测试通过，STM32H750 可烧录 HAL 工程已入库；
-> 实物首联按 [`docs/bringup.md`](docs/bringup.md) 单独验，结果未回填前不算已验证。
+> 当前版本：**0.2.2**（真机 + 长稳版，不发布）：PC 全链路、内置模拟器与
+> 帮助 / 引导齐备；ESP32 真机首联 1–5 步已实测（PONG / ACK / 50 ms 遥测 / NVS），
+> STM32H750 可烧录 HAL 工程保留但挂起。实物结论以 [`docs/bringup.md`](docs/bringup.md)
+> 与 [`docs/esp32_report_20261107_210212.md`](docs/esp32_report_20261107_210212.md) 为准。
 > 版本号的唯一来源是 `pc/serialpid/__init__.py` 的 `__version__`，本行与
 > [`docs/CHANGELOG.md`](docs/CHANGELOG.md)、exe 文件属性都由它派生。
 > 不知道该读哪篇文档时，从 [`docs/INDEX.md`](docs/INDEX.md) 进。
@@ -114,7 +115,7 @@ Windows（[`scripts/build.bat`](scripts/build.bat)）：
 
 ```powershell
 scripts\build.bat
-# 产物：dist\SerialPID-Tuner-v0.2.1.exe（单文件、无控制台、带图标与版本信息）
+# 产物：dist\SerialPID-Tuner-v0.2.2.exe（单文件、无控制台、带图标与版本信息）
 #       dist\SerialPID-Tuner.exe（稳定名副本，供文档引用）
 ```
 
@@ -125,9 +126,9 @@ bash scripts/build.sh            # 正常打包
 bash scripts/build.sh --check    # 只查打包前条件（依赖 / 图标 / 版本）
 bash scripts/build.sh --dry-run  # 打印将执行的命令，不实际打包
 
-# 产物（Linux）：dist/SerialPID-Tuner-v0.2.1-linux-x86_64.tar.gz
+# 产物（Linux）：dist/SerialPID-Tuner-v0.2.2-linux-x86_64.tar.gz
 #                （onedir：可执行文件 + _internal + .desktop + udev 规则 + 首次运行说明）
-# 产物（macOS）：dist/SerialPID-Tuner-v0.2.1-macos-arm64.zip
+# 产物（macOS）：dist/SerialPID-Tuner-v0.2.2-macos-arm64.zip
 #                （SerialPID-Tuner.app + 首次运行说明，图标取自 assets/app.icns）
 ```
 
@@ -159,7 +160,7 @@ pytest 均**锁定版本**，脚本用 `pip install -r` 安装而不是裸装，
 ```bash
 sha256sum -c SHA256SUMS.txt        # Linux
 shasum -a 256 -c SHA256SUMS.txt    # macOS
-certutil -hashfile SerialPID-Tuner-v0.2.1.exe SHA256   # Windows
+certutil -hashfile SerialPID-Tuner-v0.2.2.exe SHA256   # Windows
 ```
 
 **Linux 串口权限（普通用户必看）**：默认只有 `dialout` 组能读写 `/dev/ttyUSB*`，

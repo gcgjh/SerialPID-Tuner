@@ -6,6 +6,128 @@
 `README.md` 的当前版本行与 `scripts/version_info.txt` 都由它派生，
 `pc/tests/test_version_consistency.py` 负责在测试里守住这条。
 
+## [0.2.2] - 2026-11-08（版本收口，不发布）
+
+本版把 0.2.1 之后的真机路线、长稳压测与 AI 接入规范收进版本历史。按用户决策
+**不做 Release、不推 tag、不打分发页**；本机也未出 0.2.2 安装包，代码即版本。
+
+### 新增（ESP32 真机支持，卡45）
+
+- `mcu/esp32/`：独立 ESP-IDF 工程，把纯 C11 的三层核心（`pid_comm` / `pid_calc` / `pid_app`）
+  原样编进 ESP32，未改核心代码。板级六回调完整：UART0 收发、`esp_timer` 时基、NVS 参数快照、
+  `esp_restart` 复位，PV/OUT 默认走仿真对象，`BOARD_SIM_PLANT=0` 可切 LEDC PWM + ADC。
+- 控制节拍用 FreeRTOS 任务 + `vTaskDelayUntil`（10 ms 控制 / 50 ms 遥测），接收走 UART 事件任务、
+  只入环不阻塞；与 STM32 的中断逐字节模型差异写进 `docs/bringup.md` §9.3。
+- 烧录链：`esptool` 三段写入（bootloader / partition-table / app），CH340 板免调试器；
+  README 记录 `--before=no-reset` 的实测用法，避免自动下载电路失效时“烧录成功但串口静默”。
+- 真机首联证据：`docs/esp32_report_20261107_210212.md` 记录第 1–5 步 PASS——
+  PONG `aa550202020160fc77777777`、PID_SET→ACK 四参一致、遥测 301 帧/15 s（固件 `t_ms` 间隔 50.00 ms）、
+  NVS 写 42.50 后复位读回 42.50；闭环运行 16+ 分钟稳态误差约 1/1600。
+- 原始帧证据：`docs/esp32_frames_20261107_*.jsonl` 与对应 `esp32_report_*.md`。
+
+### 修复（H750 USART1 初始化，卡34/41）
+
+- `mcu/h7_board/Core/Src/board.c`：`MX_USART1_UART_Init()` 显式
+  `__HAL_RCC_USART1_CONFIG(RCC_USART1CLKSOURCE_D2PCLK2)`，并把 `gState / RxState` 复位。
+  H7 的 `RCC_D2CCIP2R.USART1SEL` 是 3 位，残留 6/7 保留值时 HAL `UART_SetConfig` 返回
+  `HAL_ERROR`，固件会死在 `Error_Handler()`，现象是 UART 完全不工作。
+- `mcu/Src/main_example.c`：启动接收改为 `HAL_UART_AbortReceive_IT()` →
+  检查 `HAL_UART_Receive_IT()` 返回值；失败直接 `Error_Handler()`，不再静默丢弃 `HAL_BUSY`。
+- 改后 SIM 重编 16,948 B / 12.93%，RAM 17,520 B，`warnings=0`；**尚未回烧**（WCH-Link 不在位）。
+
+### 新增（长稳压测，卡38）
+
+真实墙钟长稳压测：不再用"几分钟加速跑"推长时间行为。
+
+### 新增（卡38）
+
+- `tools/soak_test.py`：小时级挂机压测。走真实界面路径（点连接、下发 PID/SP、触发阶跃、
+  周期断线重连），20 Hz 遥测 + 帧日志与曲线队列全程满载；默认每 10 s 采样一次，
+  记录工作集内存 / 句柄 / 线程 / 单帧渲染耗时 / 心跳 RTT / 帧计数器，边跑边写 CSV。
+- 判定口径内置且可单测：内存按最小二乘斜率（≤5 MB/h 且首尾差 ≤20 MB）、句柄 ≤5、
+  线程 ≤2、渲染前后半均值比 ≤1.2；短于 10 分钟只出"跑通校验"、前 60 s 预热不计入判定。
+- 任何回调异常都写 `<csv>.errors.log` 并计数，不中断长跑、也不被重试掩盖；
+  Windows 下用 `SetThreadExecutionState` 阻止睡眠，配置隔离到输出目录。
+- `scripts/soak_night.ps1`：顺序跑 4 h + 8 h 两档（并行会互相污染指标）。
+- `docs/SOAK_TEST.md`：工具、口径、实测与限制；`PRESSURE_TEST.md` 顶部加范围说明，
+  明确"加速等效 ≠ 真实长跑"。
+
+### 测试（卡38）
+
+- 新增 `pc/tests/test_soak_tool.py`：CSV 表头与格式、斜率拟合、四类判定、短跑与预热窗口、
+  异常计数、报告字段、时长解析优先级、非 Windows 的睡眠空操作。
+
+### 新增（卡47 · AI 自动调参演示与接入规范，进行中）
+
+> **本版状态：未完成。** 只交付外部接入规范、演示脚本与契约用例；HTTP 服务
+> `pc/serialpid/api/` 与 GUI 接线 `serialpid/gui/api_bridge.py` 是**未提交的本地草稿**，
+> 未经服务端用例验收，本版不纳入。演示脚本目前只能对 `--base-url` 指向的桩/自建服务跑通。
+> 因此本节不计入 v0.2.2 的“已交付功能”，等 API 服务落地后再转正。
+
+
+- `tools/ai_tune_demo.py`：外部 AI 调参的最小可信样本。约两百行、只依赖标准库 + requests，
+  跑通「读 `/api/telemetry` → 算指标 → 按规则决策 → `POST /api/pid` 拿 ACK → 观察期复算 →
+  变差自动回滚 → Markdown 报告」的全闭环。决策只动 Ki 且保守（同号偏差加一档、振荡降一档），
+  安全约束在代码里真实生效：单次 ±50%、30 s 冷却（状态落盘跨进程有效）、恶化 10% 回滚、
+  恶化 3× 触发紧急停止恢复 SP、观察期 <10 s 或 <10 个采样不下结论；`504` 改成查询
+  `/api/status` 而不是重发。
+- `docs/AI_API.md`：外部接入规范——七个端点与错误码语义（200/400/401/404/409/504）、
+  curl 与 Python 两套示例、自动调参安全规范五条、遥测数据契约（`err = sp − pv`、
+  `t_ms` 32 位回绕）、已知限制（模拟器结果不能搬真机、只绑回环）。
+- `pc/tests/test_ai_tune_demo.py`（10 项）：指标与过零、决策升/降 Ki、幅度与冷却拒绝、
+  桩服务上的闭环改善、**变差真回滚**、**恶化超限真恢复 SP**、未连接 409 路径、token 401 路径、
+  短观察期拒绝。
+
+### 文档（卡44 · BUGS 清账复核）
+
+- `docs/BUGS.md`：复核卡39 清账后的每一条（引证按现文件行号校正、P-04 产物哈希更新为现盘值
+  `9d992946…`、P-05 记录 `COM5` 已不在），**补登三条开放项**：B-09（长压测资源漂移，待卡38
+  4 h/8 h 定罪）、B-10（真机目标板 H750 / ESP32 双线，卡41/45 已收敛为 ESP32 主 / H750 挂起）、B-11（模拟器不校验
+  `PID_SET` 范围，已直连复现 `Kp=1e9` 被接受并回 ACK）；第五节统计与优先级按 9 条开放项重排。
+- `docs/FEATURES.md`：补卡38 新增的 `tools/soak_test.py` 一行，避免新的工具在对照清单里"隐形"；
+  交叉核对未发现"已实现却仍写未实现"的矛盾条目。
+- `pc/tests/test_reconnect_resources.py`：把"进程级没有仿真线程"收紧为"只盯本次自起的
+  线程 + 3 s 收敛窗口"（B-12）。原断言在 4 h 压测并行时会撞上线程退出前的一瞬，而同一时刻
+  句柄/线程/内存/信号计数全部正常；改后全量 567 passed。
+
+### 长稳压测实测（卡38 / 卡42 定罪）
+
+- 4 h 档（19:34–23:34，1711 个采样点）：RSS 105.0 → 114.1 MB，斜率 0.9 MB/h；单帧渲染后半/前半
+  1.07，未爬升；收帧 74,261、坏帧 0、脚本异常 0；句柄 315→303、线程 38→34 的漂移发生在启动期，
+  按 `docs/SOAK_TEST.md` §3.4 归因为 Qt 线程池/缓冲填充，不是持续泄漏。
+- 8 h 档 23:34 接续，至本版收口时仍在运行；最终结论以 `docs/soak/soak-8h-*.md` 为准，本版不预判。
+- 基线（10 min / 3 min）、70 s 冒烟与分代对比、4 h 报告全部落在 `docs/soak/`，口径与限制见
+  `docs/SOAK_TEST.md`。
+
+### 文档与版本收口（卡41 / 卡50）
+
+- `docs/bringup.md` 新增 §0 目标板盘点（H750 / ESP32 的 VID:PID、串口、固件、状态）、
+  §9.6 两条路线并列状态，并把 §8.1 改成“ESP32 1–5 步 PASS / H750 挂起”。
+- `mcu/h7_board/README.md` §7 修正“PA10 未收到字节就查接线”的旧归因：PING 失败当时测的是
+  ESP32 的 CH340，不是 H750。
+- 新增 `docs/CASE_STUDY.md` 与 `docs/INDEX.md` 入口；`docs/TASKS.md` / `ITERATION.md` /
+  `FEATURES.md` / `TEST_REPORT.md` / `PRESSURE_TEST.md` 同步卡38/44 的实测与口径。
+- 新增 `docs/PROJECT_STATUS.md`：当前版本、测试数、真机状态、开放缺陷、暂停项一页看完。
+- 版本号 `0.2.1` → `0.2.2`，三处单一来源同步：`pc/serialpid/__init__.py`、
+  `scripts/version_info.txt`（由 `tools/make_version_info.py` 生成）、`README.md` 当前版本行。
+
+### Known Issues（0.2.2）
+
+- **B-11（低，开放）**：离线模拟器不校验 `PID_SET` 量程，`Kp=1e9` 会被接受并回 ACK；
+  固件核心只拒 NaN/Inf。两条硬件路线同源，修复不属本版范围。
+- **B-09（低，待收尾）**：4 h 漂移已归因为启动期收敛，8 h 档仍在跑，最终定罪未出。
+- **macOS zip 中文文件名**（发布工程遗留）：v0.2.1 的 macOS 包未带 UTF-8 文件名标志，
+  解压可能乱码；本版不发布，无新包。
+- **AI 接入服务未验收**：规范与演示脚本已入库；`pc/serialpid/api/` 与 `gui/api_bridge.py`
+  是未提交草稿，未过服务端用例，不能按 `docs/AI_API.md` 直接连上位机。
+- **H750 挂起**：USART1 修正版未回烧，WCH-Link 不在位；恢复前 P-05 仍标挂起，不写成已验证。
+- **本版未出包**：按用户决策不做 Release，`dist/` 仍是 v0.2.1 产物；0.2.2 以源码为准。
+
+### 测试（0.2.2）
+
+- 全量 PC 回归见 `docs/TEST_REPORT.md`；本版收口时实跑 **593 passed / 6 skipped / 52 subtests**，
+  MCU 主机测试按用户决策暂停，未计入。
+
 ## [0.2.1] - 2026-11-07（本版收录卡32/33/35 收口）
 
 第 33 张卡「帧日志对话框收尾与通信证据链」：把"看一眼帧流"升级成能滚动浏览、

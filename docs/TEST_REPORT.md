@@ -191,3 +191,30 @@ cd pc; python -m pytest tests -q
 字体坑复验：离屏渲染必须显式 `QFontDatabase.addApplicationFont("C:/Windows/Fonts/msyh.ttc")`，
 否则 `QFontDatabase.families()` 为空、中文全成方块；截图脚本与接线图脚本都已加，
 新增 GUI 用例统一在构造控件前先建 `QApplication`（顺序错会 abort，退出码 -1073740791）。
+
+## 9. 卡38 长稳压测（本轮新增）
+
+- 新增用例 `pc/tests/test_soak_tool.py`（18 项，纯逻辑，不启动界面）：
+  CSV 表头与格式、斜率拟合（零斜率 / 线性 / 跳前两条）、四类判定（平稳 / 增长 / 渲染爬升 / 句柄线程漂移）、
+  短跑校验、预热窗口排除、异常计数入结论、事件计数、Markdown 报告字段、时长解析优先级、默认输出路径、非 Windows 睡眠空操作。
+- 全量回归（`pc` 目录，2026-11-07）：
+  **566 passed, 6 skipped, 52 subtests passed in 45 s**（卡38 自身新增 18 项，其余为并行任务卡的用例增量，无回归）。
+- 卡44 缺陷清账复核复跑：同一机器在与 4 h 压测并行（CPU 有负载）的条件下，
+  `test_fifty_reconnects_do_not_grow_resources` 曾两次报"仿真线程残留 4 条"，
+  取证为线程退出前的一瞬（详见 BUGS `B-12`）；断言按"只盯本次自起的线程 + 3 s 收敛窗口"
+  收紧后复跑 **567 passed, 6 skipped, 52 subtests passed in 64 s**（`docs/soak/full-run4.log`）。
+  这一条是**测试用例的时序断言**，不是产品资源泄漏：同一次失败里句柄 362→362、
+  线程 44→44、Python 内存 +0.12 MB、信号 receiver 数不变。
+- 长稳压测的实际数字与口径见 [SOAK_TEST.md](SOAK_TEST.md)；加速等效压测仍见 [PRESSURE_TEST.md](PRESSURE_TEST.md)。
+
+## 10. 卡50 版本收口回归（0.2.2）
+
+- 版本三处对齐后全量复跑（2026-11-08，`QT_QPA_PLATFORM=offscreen`）：
+  **593 passed, 6 skipped, 52 subtests passed in 100.89s**，退出码 0，
+  日志 `docs/soak/pytest-022.log`。
+- 与卡44 的 567 基线相比 +26 项，全部来自卡38/45/47 新增用例；无失败、无 error。
+- 版本一致性用例 `test_version_consistency.py` 已随全量通过：包版本、Windows 版本资源、
+  CHANGELOG 最高版本、README 当前版本行四处一致（0.2.2）。
+- 说明：本轮按用户决策**暂停 MCU 端测试**，H750 回烧与 ESP32 实物复测不计入本报告；
+  MCU 侧的编译证据见 `mcu/h7_board/build` 与 `docs/bringup.md` §9。
+

@@ -1,4 +1,4 @@
-# 功能 — 文档对照清单（0.2.1）
+# 功能 — 文档对照清单（0.2.2）
 
 > 用途：回答"这个功能写进文档了吗、写在哪、是不是过时"。出下一批任务卡时，
 > 先看表里的「缺失 / 过时」，不要凭印象判断功能存不存在。
@@ -46,8 +46,10 @@
 | `tools/fake_mcu.py` | 外部 TCP 模拟器（一阶对象 + 简易 PID） | 已写 | 已写（3） | 已写 | 与内置模拟器二选一 |
 | `tools/sweep_params.py` | 批量扫参：Kp/Ki 网格、标振荡临界点、CSV + 汇总 md | 已写 | 已写（4.8、7） | 已写 | 走 `SimEngine` 同一套逻辑；默认 Kp 1..100 × 20 点、Ki 0..2 × 5 点 |
 | `tools/replay_frames.py` | TCP 回放 JSONL（倍速 / 循环） | 已写 | 部分（6.4 注） | 已写 | 与界面内回放的分工已在手册说明 |
-| `tools/pressure_test.py` | 长稳压测（gui / tcp / reconnect 三模式） | 已写 | 缺失 | 缺失 | 口径见 `docs/PRESSURE_TEST.md`；只进 README 功能列表 |
+| `tools/pressure_test.py` | 长稳压测（gui / tcp / reconnect 三模式，加速等效） | 已写 | 缺失 | 缺失 | 口径见 `docs/PRESSURE_TEST.md`；只进 README 功能列表 |
+| `tools/soak_test.py` | 小时级挂机压测（真实墙钟 4 h / 8 h，CSV 采样 + 判定 + 报告） | 缺失 | 缺失 | 已写（未发布段） | 口径见 `docs/SOAK_TEST.md`；`scripts/soak_night.ps1` 顺序跑两档 |
 | `tools/bringup_check.py` | 真机首联八步自动核对（回环 / NVM 写读） | 已写 | 已写（11） | 已写 | 报告与原始帧落盘；见 `docs/bringup.md` |
+| `tools/ai_tune_demo.py` | AI 自动调参演示（读 → 判 → 写 → 观察 → 回滚 → Markdown 报告） | 缺失 | 缺失 | 已写（未发布段） | 安全规范与端点见 `docs/AI_API.md` |
 | `tools/walkthrough_35.py` | 三对话框 + 主窗口自动走查（截图 + report.json） | 已写 | 缺失 | 已写 | 证明"按键真弹窗、向导真能翻"，不替代人工点验 |
 | `tools/make_screenshots.py` | 离屏重生成六张标准截图 | 已写（结构） | 已写（各章配图） | 已写 | 显式加载中文字体，避免方块 |
 | `tools/make_wiring_diagram.py` | 生成 USB-TTL 接线示意图 | 已写（结构） | 已写（11） | 已写 | 1600×840 |
