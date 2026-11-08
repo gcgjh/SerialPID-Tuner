@@ -127,9 +127,10 @@
 
 ### 测试（0.2.3）
 
-- 全量 PC 回归见 `docs/TEST_REPORT.md`；本版收口实跑 **749 passed / 6 skipped / 52 subtests**，
-  退出码 0。卡53 的 HTTP API 安全套件 74 例、卡51 的辨识 21 例、卡52 的模型跟踪 16 例
-  随全量常驻；卡46/47 的并发残留已由 API 生命周期修复收口，不再需要 `--deselect`。
+- 全量 PC 回归见 `docs/TEST_REPORT.md`；本版收口实跑 **750 passed / 6 skipped / 52 subtests**，
+  退出码 0。卡53 的 HTTP API 安全套件 74 例、卡51 的辨识 21 例、卡52 的模型跟踪 16 例、
+  卡55 的 fw_ver 守护 1 例随全量常驻；卡46/47 的并发残留已由 API 生命周期修复收口，
+  不再需要 `--deselect`。
 - MCU 主机测试按用户决策暂停，未计入；卡55 的固件量程用例已在 `mcu/test/after-host.log` 留档。
 
 ## [0.2.2] - 2026-11-08（版本收口，不发布）
