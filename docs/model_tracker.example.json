@@ -1,0 +1,21 @@
+{
+  "tracker": {
+    "interval_min": 10,
+    "window_min": 3,
+    "min_samples": 60,
+    "drift_path": "",
+    "report_dir": "docs/model_drift",
+    "chart": true,
+    "engine": "serialpid.ident:identify",
+    "model": "auto"
+  },
+  "llm": {
+    "enabled": true,
+    "base_url": "http://127.0.0.1:8080/v1",
+    "model": "qwen2.5-7b-instruct",
+    "api_key": "",
+    "timeout_s": 60,
+    "temperature": 0.2,
+    "max_tokens": 800
+  }
+}

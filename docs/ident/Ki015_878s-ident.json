@@ -1,0 +1,60 @@
+{
+  "status": "low_confidence",
+  "kind": "FOPDT",
+  "params": {
+    "kind": "FOPDT",
+    "gain": 0.19327424342479627,
+    "tau1_s": 142.00533736687566,
+    "tau2_s": 0.0,
+    "delay_s": 45.35599999999431
+  },
+  "r2": 0.925426,
+  "rmse": 0.064028,
+  "n": 892,
+  "dt_s": 0.986,
+  "smooth": 5,
+  "segment": {
+    "source": "closed_loop",
+    "rows": 15148,
+    "duration_s": 878.526,
+    "t_step_s": null,
+    "delta_u": 7.7552,
+    "delta_y": 1.1976,
+    "closed_loop": true,
+    "notes": [
+      "无阶跃激励：PID 在环，u 与 y 互相耦合"
+    ]
+  },
+  "models_tried": [
+    {
+      "kind": "FOPDT",
+      "gain": 0.193274,
+      "tau1_s": 142.0053,
+      "tau2_s": 0.0,
+      "delay_s": 45.356,
+      "tau_eff_s": 186.354,
+      "r2": 0.92543,
+      "rmse": 0.06403,
+      "aic": -4897.21,
+      "n": 892
+    },
+    {
+      "kind": "SOPDT",
+      "gain": 0.181308,
+      "tau1_s": 8.1356,
+      "tau2_s": 125.1574,
+      "delay_s": 42.398,
+      "tau_eff_s": 173.536,
+      "r2": 0.92509,
+      "rmse": 0.06417,
+      "aic": -4891.15,
+      "n": 892
+    }
+  ],
+  "notes": [
+    "无阶跃激励：PID 在环，u 与 y 互相耦合",
+    "闭环数据（PID 在环）：参数仅实验性，别直接当开环模型用",
+    "拟合前做了 5 拍滑动平均"
+  ],
+  "reason": ""
+}

@@ -1,0 +1,54 @@
+{
+  "status": "not_identifiable",
+  "kind": null,
+  "params": null,
+  "r2": 0.161787,
+  "rmse": 0.110154,
+  "n": 882,
+  "dt_s": 1.334,
+  "smooth": 15,
+  "segment": {
+    "source": "closed_loop",
+    "rows": 20286,
+    "duration_s": 1176.53,
+    "t_step_s": null,
+    "delta_u": 8.1287,
+    "delta_y": 0.5991,
+    "closed_loop": true,
+    "notes": [
+      "无阶跃激励：PID 在环，u 与 y 互相耦合"
+    ]
+  },
+  "models_tried": [
+    {
+      "kind": "FOPDT",
+      "gain": 0.021175,
+      "tau1_s": 1.6008,
+      "tau2_s": 0.0,
+      "delay_s": 128.064,
+      "tau_eff_s": 128.064,
+      "r2": 0.16179,
+      "rmse": 0.11015,
+      "aic": -3885.17,
+      "n": 882
+    },
+    {
+      "kind": "SOPDT",
+      "gain": 0.021179,
+      "tau1_s": 1.5392,
+      "tau2_s": 1.6008,
+      "delay_s": 128.064,
+      "tau_eff_s": 128.064,
+      "r2": 0.16179,
+      "rmse": 0.11015,
+      "aic": -3883.18,
+      "n": 882
+    }
+  ],
+  "notes": [
+    "无阶跃激励：PID 在环，u 与 y 互相耦合",
+    "闭环数据（PID 在环）：参数仅实验性，别直接当开环模型用",
+    "拟合前做了 15 拍滑动平均"
+  ],
+  "reason": "闭环数据没有阶跃激励，PV 被 PID 压在设定值附近，OUT 与 PV 的相关性只反映闭环（R²=0.162）；开环增益/时间常数不可信，不硬给参数"
+}
