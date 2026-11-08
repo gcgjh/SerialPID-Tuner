@@ -368,8 +368,9 @@ def identify_series(series: Series, config: Optional[IdentConfig] = None,
         y_fit = smooth(y_all, cfg.smooth)
     u_all = seg.u.astype(float)
 
-    # 基线：阶跃段取阶跃前中位数，闭环整段取前 5%
-    if segment.source.endswith("_step") and segment.step_index is not None:
+    # 基线：任何带 step_index 的段（专门阶跃测试或自动瞬态）取阶跃前中位数；
+    # 闭环整段没有 step_index，取前 5%。
+    if segment.step_index is not None:
         if segment.t_step_abs is not None:
             k0 = int(np.searchsorted(seg.t_s, segment.t_step_abs))
         else:

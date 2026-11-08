@@ -1,4 +1,4 @@
-# 系统辨识：从遥测数据反推对象模型（0.2.3 · 卡 51）
+# 系统辨识：从遥测数据反推对象模型（0.2.3 · 卡 51 / 卡 62）
 
 > 调参工具回答"这组参数好不好"，辨识引擎回答"**你的对象本身是什么**"。
 > 有了模型，换参数前可以先在模型上仿真预判；`docs/BUGS.md` 的 B-06（参数随工况漂移）
@@ -34,6 +34,66 @@ SOPDT:  y(s) = y0 + K · e^(-D s) / ((τ1 s + 1)(τ2 s + 1))  · u(s)
 向前取 `max(10 拍, 15% 响应段长度)` 作为基线；稳态值取**末尾 10% 的中位数**
 （整段中位数会把"还在爬"的过渡段算进去，Δy 偏小）。
 末尾 10% 仍在移动 → 记"阶跃可能未完成"。
+
+## 二·补、日常数据里的瞬态自动检测（卡 62）
+
+卡 51 只会“你先告诉我阶跃在哪，我来拟合”。卡 62 补的是**输入数据自动供给**：
+从任意一次日常导出里自己找 SP/OUT 瞬态，截出基线段 + 响应段，再逐个喂给同一个
+拟合内核。拟合算法、三态判定、残差导出**一行没改**。
+
+| 日常数据形态 | 检测信号 | 截窗 |
+| --- | --- | --- |
+| 有 SP、SP 有跳变 | SP | 跳变前 `baseline_s`（默认 10 s）+ 跳变后最长 `max_response_s`（默认 600 s） |
+| 有 SP、SP 恒定 | SP → OUT | SP 检不出再按 OUT 找；OUT 也没有明确阶跃就按 `closed_loop` 整段处理，只给低置信/不可辨识 |
+| 无 SP 列、OUT 有手动阶跃 | OUT | 同 SP 截窗，结果按开环 |
+
+**检测不是“看到大跳就报”**。阈值取
+`max(min_step, 4×1.4826×MAD(一阶差分), 1% 量程)`，并且要同时过四关：
+
+1. 连续超过阈值一半的差分必须归成一次跳变，累计幅度过阈值、方向一致度 ≥ 80%；
+2. 跳变前后各 `stable_s`（默认 2 s）窗口的中位数之差必须过阈值；
+3. 跳变后窗口 std 不能超过 `max(2σ, 0.2×|Δ|)` —— 排毛刺、排慢漂移；
+4. 再往后一个稳定窗的中位数必须仍在新电平附近 —— 排“跳上去又回来”。
+
+相邻瞬态间隔小于 `min_gap_s`（默认 3 s）时只保留幅度大的那个；更远的多次阶跃
+**分别截窗、分别辨识、分别报告**，不会把两次瞬态混成一次拟合。
+
+截窗后先做充分性检查：窗口行数 < 30、响应段 < `min_rows`、响应时长
+< `min_response_s`（默认 5 s）、或数据在最长观察窗前结束且末尾仍在动（`truncated`），
+一律返回 `not_identifiable` 并写中文原因，**不拿半截响应硬拟合**。
+
+闭环 SP 瞬态的每个结果都会追加：
+
+> 闭环 SP 瞬态辨识，供趋势参考；精确开环辨识以专门阶跃测试为准。
+
+### 二·补.1 库内数据现状（必须写明的勘误）
+
+卡 62 卡面把 `123.csv` 当作“含一次真实 SP 阶跃”的正样本、`456.csv` 当负样本。
+按仓库与整盘核对，这两份随手名**在库内不存在**；归档映射见
+[`docs/telemetry/2026-11-07/README.md`](telemetry/2026-11-07/README.md)：
+
+| 卡面名 | 归档文件 | 实测 |
+| --- | --- | --- |
+| `123.csv` | `Ki015_878s.csv`（14917 行，24.814–903.356 s） | **SP 恒 32.0，0 次变化** |
+| `456.csv` | `Ki015_19.6min_20000frames.csv`（20000 行，392.050–1568.614 s） | **SP 恒 32.0，0 次变化** |
+
+四份真机归档 CSV 的 SP 全部恒定，全仓库搜不到卡面说的 `61.75 / 81.75 / 61.58 / 81.58`。
+库内唯一带 SP 跳变的是 **TCP 离线模拟器** 的
+`docs/soak/card55-bringup-report.md/bringup_telemetry_*.csv`（402 行，
+SP 25 → 30 → 61.58 → 81.58，约 20 s），**不是真机**。
+
+因此卡 62 的验收口径落在三处，而不是伪造一份 `123.csv`：
+
+- **负样本**：`Ki015_19.6min_20000frames.csv`（原 456）与 `Ki015_878s.csv`（原 123）
+  都必须检出 0 次瞬态；
+- **功能正样本**：模拟器 telemetry（非真机）检出 2 次 SP 瞬态，第一次给
+  `low_confidence` 等效模型，第二次因数据末尾只有 4.9 s 响应而明确
+  `not_identifiable`；
+- **数值考卷**：合成已知对象（`快速小惯性`，K=1 / τ_eff≈1.05 s）的 OUT 阶跃，
+  自动截窗后的增益误差 <2%、τ_eff 误差 <10%、R²>0.98。
+
+**真机正样本缺失**：当前库内没有“真机 SP 阶跃 + 足够长的响应段”数据；
+这一项按事实登记为未完成，不用合成/模拟器数据冒充真机。
 
 ## 三、算法（不引 scipy）
 
@@ -124,6 +184,10 @@ python -m serialpid.ident telemetry.csv --smooth 5 --model auto \
        --out docs/ident                 # 导出 -ident.json / -ident.md / -residuals.csv
 
 python -m serialpid.ident telemetry.csv --no-closed-loop   # 没阶跃就不辨识
+
+# 卡 62：自动找瞬态 → 逐个截窗 → 辨识 → Markdown（退出码 0/2/3 同上）
+python tools/ident_demo.py telemetry.csv --out docs/ident/telemetry-transients.md
+python tools/ident_demo.py telemetry.csv --signal out --min-step 1.0 --json
 ```
 
 ```python
@@ -151,8 +215,15 @@ if result.status != "not_identifiable":
 5. **K 与 ambient 不可分**：没有 `u≈0` 的稳态段时，只能辨识 `K` 相对工作点的增量，
    绝对增益需要一次已知环境温度的静置段。
 6. **执行器饱和段不能辨识**：OUT 顶到 0/100 时对象输入不再线性；先把工况拉回线性区。
+7. **瞬态检测阈值是“宁漏不误”**：默认 `min_step=0.5`、4σ、1% 量程；小于 0.5 的
+   SP 微调、慢漂移、单点毛刺都会被过滤。需要抓更小阶跃时显式 `--min-step`，但会
+   增加把噪声当瞬态的风险。
+8. **闭环瞬态只给等效模型**：SP 阶跃时 PID 在环，自动截窗得到的是“闭环等效对象”，
+   K 与 τ 都不能直接当开环参数；报告固定带局限标注。
+9. **响应截断不判**：数据导出在阶跃后不久就结束，或 600 s 最长窗内仍未进入稳态带，
+   分别标 `truncated` / “达到最长观察窗”，不给参数或只给趋势参考。
 
-## 九、验收对照（卡 51 §五）
+## 九、验收对照（卡 51 §五 + 卡 62 §五）
 
 | 验收项 | 证据 |
 | --- | --- |
@@ -163,3 +234,17 @@ if result.status != "not_identifiable":
 | 拟合优度与残差可导出 | `--out` 三件套：`-ident.json` / `-ident.md` / `-residuals.csv`（t_s/pv/model/resid） |
 | 不依赖 scipy | `test_no_scipy_dependency` 扫描包内源码；依赖只有 numpy |
 | 全量测试不回归 | 见 `docs/TEST_REPORT.md` 第 12 节 |
+
+### 卡 62 追加验收
+
+| 验收项 | 证据 |
+| --- | --- |
+| 任意真机 CSV 一键出报告 | `tools/ident_demo.py`；`docs/ident/Ki015_878s-transients.md` / `docs/ident/Ki015_19.6min-transients.md` |
+| 恒 SP 负样本不硬找阶跃 | `test_real_456_has_no_transient` / `test_real_878_has_no_sp_transient`：两份真机 CSV 均 0 次 |
+| 合成已知对象误差在界内 | `test_open_loop_known_transient_matches_truth`：增益 <2%、τ_eff <10%、R²>0.98 |
+| 毛刺 / 慢漂移不误报 | `test_glitch_is_not_a_transient` / `test_slow_drift_is_not_a_transient` |
+| 多瞬态各自报告、不混拟合 | `test_multiple_transients_are_separate` + 模拟器 telemetry 2 次瞬态报告 |
+| 响应截断 → 不可辨识 | `test_truncated_response_is_not_identifiable`：`truncated=True`、无 params |
+| 报告带闭环局限 | `test_demo_report_contains_closed_loop_limit`；每份 Markdown 首部固定标注 |
+| 拟合核心未改 | 卡 51 五组真值用例仍全过；`fit.py` 仅放宽基线分支到“任何带 step_index 的段” |
+| 真机 SP 阶跃正样本 | **未完成**：库内无真机 SP 阶跃数据（`123.csv` 不存在，归档 878 s SP 恒 32） |

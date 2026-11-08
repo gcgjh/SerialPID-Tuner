@@ -42,6 +42,15 @@ from .fit import (
     identify_series,
 )
 from .models import Fopdt, Sopdt, simulate, time_to_63
+from .transients import (
+    Transient,
+    TransientAnalysis,
+    TransientConfig,
+    analyze_transient,
+    analyze_transients,
+    detect_transients,
+    extract_window,
+)
 
 __all__ = [
     "Fopdt",
@@ -52,6 +61,13 @@ __all__ = [
     "Segment",
     "Series",
     "Sopdt",
+    "Transient",
+    "TransientAnalysis",
+    "TransientConfig",
+    "analyze_transient",
+    "analyze_transients",
+    "detect_transients",
+    "extract_window",
     "identify",
     "identify_series",
     "load_csv",

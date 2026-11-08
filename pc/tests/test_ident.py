@@ -22,6 +22,9 @@ from serialpid.ident import (
     IdentConfig,
     IdentDataError,
     Sopdt,
+    TransientConfig,
+    analyze_transients,
+    detect_transients,
     identify,
     load_csv,
     series_from_arrays,
@@ -310,3 +313,173 @@ def test_real_878_gives_experimental_slow_model():
         assert result.fit.tau_eff_s > 60.0      # 慢热对象，不是几十毫秒的小惯性
         assert result.r2 > 0.5
         assert any("闭环" in n_ for n_ in result.notes)
+
+
+# ------------------------------------------------------------------ #
+# 卡 62 · 日常数据里的瞬态自动检测与截窗
+# ------------------------------------------------------------------ #
+
+def _closed_loop_series(n=1600, dt=0.05, steps=(20.0,), amp=20.0,
+                        tau=5.0, kp=2.0, bias=30.0) -> object:
+    """一阶对象 + 比例闭环：SP 在 steps 处阶跃，OUT 随误差变化。"""
+    t = np.arange(n) * dt
+    sp = np.full(n, 30.0)
+    for ts in steps:
+        sp[t >= ts] += amp
+    pv = np.empty(n)
+    u = np.empty(n)
+    pv[0] = 30.0
+    for i in range(n):
+        u[i] = float(np.clip(bias + kp * (sp[i] - pv[i]), 0.0, 100.0))
+        if i + 1 < n:
+            pv[i + 1] = pv[i] + dt / tau * (u[i] - pv[i])
+    return series_from_arrays(t, u, pv, sp)
+
+
+def test_detect_synthetic_sp_transient_and_identify():
+    series = _closed_loop_series()
+    found = detect_transients(series)
+    assert len(found) == 1
+    assert found[0].signal == "sp"
+    assert found[0].direction == 1
+    assert found[0].delta == pytest.approx(20.0, abs=0.1)
+    assert found[0].t_s == pytest.approx(20.0, abs=0.2)
+
+    analyses = analyze_transients(series, TransientConfig(max_response_s=40.0),
+                                  IdentConfig(smooth=5))
+    assert len(analyses) == 1
+    a = analyses[0]
+    assert a.result.status in ("low_confidence", "ok")
+    assert a.segment.closed_loop is True
+    assert a.segment.t_step_s == pytest.approx(20.0, abs=0.2)
+    assert a.result.params is not None
+    assert any("闭环 SP 瞬态" in n_ for n_ in a.result.notes)
+
+
+def test_open_loop_known_transient_matches_truth():
+    """合成已知对象 + OUT 阶跃：自动截窗后的增益/τ 必须落在卡 51 的验收界内。"""
+    params = CASES["快速小惯性"]
+    series = run_plant(params, settle_s=20.0, post_s=30.0, step_signal="out")
+    found = detect_transients(series, TransientConfig(signal="out"))
+    assert len(found) == 1
+    assert found[0].signal == "out"
+    a = analyze_transients(series, TransientConfig(signal="out"),
+                           IdentConfig(smooth=5))[0]
+    assert a.result.status == "ok", a.result.reason
+    truth = truth_model(params)
+    gain_err = abs(a.result.params["gain"] - params["gain"]) / params["gain"]
+    tau_err = abs(a.result.fit.tau_eff_s - time_to_63(truth, 0.05)) / time_to_63(truth, 0.05)
+    assert gain_err < 0.02, f"增益误差 {gain_err:.1%}"
+    assert tau_err < 0.10, f"τ 误差 {tau_err:.1%}"
+    assert a.result.r2 > 0.98
+
+
+def test_glitch_is_not_a_transient():
+    """单点尖峰必须在稳定窗确认时被刷掉，不能当成阶跃。"""
+    n = 600
+    t = np.arange(n) * 0.05
+    sp = np.full(n, 30.0)
+    sp[300] = 40.0
+    series = series_from_arrays(t, np.full(n, 20.0), np.full(n, 30.0), sp)
+    assert detect_transients(series) == []
+
+
+def test_slow_drift_is_not_a_transient():
+    """60 s 从 30 缓慢漂到 35：单拍差分远低于阈值，不应报瞬态。"""
+    n = 1200
+    t = np.arange(n) * 0.05
+    sp = np.linspace(30.0, 35.0, n)
+    series = series_from_arrays(t, np.full(n, 20.0), np.full(n, 30.0), sp)
+    assert detect_transients(series) == []
+
+
+def test_multiple_transients_are_separate():
+    series = _closed_loop_series(n=2400, steps=(20.0, 60.0), amp=20.0)
+    found = detect_transients(series)
+    assert len(found) == 2
+    assert [round(x.t_s, 1) for x in found] == [20.0, 60.0]
+    analyses = analyze_transients(series, TransientConfig(max_response_s=40.0),
+                                  IdentConfig(smooth=5))
+    assert len(analyses) == 2
+    # 两次各自的窗口只覆盖自己的阶跃，不把两次混成一次拟合
+    assert analyses[0].segment.response_end_s < 60.0
+    assert analyses[1].segment.t_step_s > 59.0
+
+
+def test_truncated_response_is_not_identifiable():
+    """阶跃后只给 2 s 数据：检测得到，但截断，明确不判参数。"""
+    series = _closed_loop_series(n=1000, steps=(48.0,))
+    found = detect_transients(series, TransientConfig(min_response_s=10.0))
+    assert len(found) == 1
+    a = analyze_transients(series, TransientConfig(min_response_s=10.0),
+                           IdentConfig(smooth=1))[0]
+    assert a.segment.truncated is True
+    assert a.result.status == "not_identifiable"
+    assert "截断" in a.result.reason or "短于" in a.result.reason
+    assert a.result.params is None
+
+
+def test_no_sp_falls_back_to_out_step():
+    n = 600
+    t = np.arange(n) * 0.05
+    u = np.full(n, 20.0)
+    u[t >= 15.0] += 25.0
+    pv = np.full(n, 30.0)
+    series = series_from_arrays(t, u, pv)   # 没有 SP 列
+    found = detect_transients(series)
+    assert len(found) == 1
+    assert found[0].signal == "out"
+    assert found[0].direction == 1
+
+
+@pytest.mark.skipif(not REAL_456.exists(), reason="真机 19.6 分钟数据不在库内")
+def test_real_456_has_no_transient():
+    """456 是恒 SP 闭环：瞬态检测必须为空，不能硬找一次阶跃。"""
+    assert detect_transients(load_csv(str(REAL_456))) == []
+
+
+@pytest.mark.skipif(not REAL_878.exists(), reason="真机 878 秒数据不在库内")
+def test_real_878_has_no_sp_transient():
+    """库内 878 s 数据 SP 恒 32；卡 62 所称的 123.csv 阶跃并不在这份归档里。"""
+    series = load_csv(str(REAL_878))
+    assert detect_transients(series) == []
+
+
+def test_ident_demo_cli_one_click(tmp_path):
+    """``tools/ident_demo.py`` 要从一份普通 CSV 一路跑到 Markdown 落盘。"""
+    import importlib.util
+    path = Path(__file__).resolve().parents[2] / "tools" / "ident_demo.py"
+    spec = importlib.util.spec_from_file_location("ident_demo_cli", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    series = _closed_loop_series()
+    csv_path = tmp_path / "telemetry.csv"
+    with open(csv_path, "w", encoding="utf-8", newline="") as fh:
+        fh.write("t_ms,SP,PV,OUT\n")
+        for k in range(len(series)):
+            fh.write(f"{int(round(series.t_s[k] * 1000))},"
+                     f"{series.sp[k]:.6f},{series.y[k]:.6f},{series.u[k]:.6f}\n")
+    out_path = tmp_path / "report.md"
+    rc = mod.main([str(csv_path), "--out", str(out_path),
+                   "--max-response-s", "40"])
+    assert rc == 0
+    text = out_path.read_text(encoding="utf-8")
+    assert "瞬态" in text and "闭环辨识" in text
+    assert "精确开环辨识以专门阶跃测试为准" in text
+
+
+def test_demo_report_contains_closed_loop_limit():
+    """报告必须带闭环局限，不允许只给数字。"""
+    import importlib.util
+    path = Path(__file__).resolve().parents[2] / "tools" / "ident_demo.py"
+    spec = importlib.util.spec_from_file_location("ident_demo", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    series = _closed_loop_series()
+    analyses = analyze_transients(series, TransientConfig(max_response_s=40.0),
+                                  IdentConfig(smooth=5))
+    text = mod.build_report("synthetic.csv", analyses)
+    assert "闭环辨识" in text
+    assert "精确开环辨识以专门阶跃测试为准" in text
+    assert "稳态增益 K" in text or "稳态增益" in text

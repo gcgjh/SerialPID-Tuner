@@ -69,6 +69,10 @@ class Segment:
     closed_loop: bool = False
     step_index: Optional[int] = None
     notes: List[str] = field(default_factory=list)
+    baseline_end_s: Optional[float] = None
+    response_end_s: Optional[float] = None
+    truncated: bool = False
+    transient_index: Optional[int] = None
 
     def describe(self) -> dict:
         s = self.series
@@ -80,6 +84,12 @@ class Segment:
             "delta_u": round(self.delta_u, 4),
             "delta_y": round(self.delta_y, 4),
             "closed_loop": self.closed_loop,
+            "baseline_end_s": (None if self.baseline_end_s is None
+                               else round(self.baseline_end_s, 3)),
+            "response_end_s": (None if self.response_end_s is None
+                               else round(self.response_end_s, 3)),
+            "truncated": self.truncated,
+            "transient_index": self.transient_index,
             "notes": list(self.notes),
         }
 

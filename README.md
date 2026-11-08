@@ -63,6 +63,9 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
   曲线与 Markdown 报告；可选接 OpenAI 兼容 LLM 写诊断（无密钥/无网络自动降级
   为纯数值报告），**全程只读、不下发任何参数**；GUI 的 `GET /api/model` 可读
   最近结果。详见 [`docs/MODEL_TRACKING.md`](docs/MODEL_TRACKING.md)。
+- **瞬态自动辨识**：`tools/ident_demo.py` 读任意真机/模拟 CSV，自动找 SP/OUT
+  阶跃、截基线段+响应段、逐个喂辨识引擎并出 Markdown；多瞬态分开报告，闭环结果
+  固定标“仅供趋势参考”。详见 [`docs/IDENTIFICATION.md`](docs/IDENTIFICATION.md)。
 - **深色主题**：内置统一配色的深色界面，曲线颜色与面板配色集中在 `gui/theme.py`。
 
 ## 快速开始
@@ -309,6 +312,9 @@ python -m pytest tests/test_api_server.py tests/test_api_bridge.py -q
 
 # 定时辨识器（假引擎契约 + LLM 降级 + 只读边界）
 python -m pytest tests/test_model_tracker.py -q
+
+# 瞬态自动检测 / 截窗 / 多瞬态分开报告 / 恒 SP 负样本
+python -m pytest tests/test_ident.py -q
 ```
 
 覆盖：协议编解码与 CRC 标准向量、TCP 自收发闭环、阶跃分析、Z-N 整定、
@@ -394,6 +400,7 @@ SerialPID-Tuner/
 │   ├── model_tracker.py          # 定时模型辨识 + 漂移记录/图 + LLM 报告（只读）
 │   ├── bench.py                  # 四项性能基线哨兵（渲染/帧/辨识/API，30 秒级）
 │   ├── bench-baseline.json       # 性能基线（带环境标注；更新须单独提交）
+│   ├── ident_demo.py             # 自动找瞬态 → 截窗 → 辨识 → Markdown（卡 62）
 │   ├── bringup_check.py          # 真机首联八步自动核对（--loopback / --nvm-*）
 │   ├── walkthrough_35.py         # 三对话框 + 主窗口自动走查（截图 + report.json）
 │   ├── gen_protocol_vectors.py   # 从 PC 协议生成 MCU 黄金向量
