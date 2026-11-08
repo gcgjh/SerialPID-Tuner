@@ -198,7 +198,8 @@ def test_fifty_reconnects_do_not_grow_resources(win) -> None:
     assert handles_after - handles_before <= 4, (
         f"{CYCLES} 轮重连句柄增长 {handles_before} → {handles_after}"
     )
-    assert abs(threads_after - threads_before) <= 2, (
-        f"{CYCLES} 轮重连线程漂移 {threads_before} → {threads_after}"
+    assert threads_after - threads_before <= 2, (
+        f"{CYCLES} 轮重连线程增长 {threads_before} → {threads_after}"
+        "（只判增长；线程数下降是前置用例清理，不是泄漏）"
     )
     assert growth_mb < 1.0, f"{CYCLES} 轮重连 Python 内存增长 {growth_mb:.2f} MB"

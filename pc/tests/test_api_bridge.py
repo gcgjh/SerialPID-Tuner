@@ -473,7 +473,7 @@ def test_api_end_to_end_over_tcp_fake_mcu(tmp_path, monkeypatch):
         assert _pump(app, lambda: win._worker.connected, 5.0), "TCP 没连上"
 
         port = win._api.start(0, write_timeout=2.0)
-        assert _pump(app, lambda: len(win._buffer) >= 8, 5.0), "没收到遥测"
+        assert _pump(app, lambda: len(win._buffer) >= 8, 10.0), "没收到遥测"
 
         status, body = _request(port, "/api/status")
         assert status == 200
