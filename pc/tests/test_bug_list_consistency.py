@@ -50,6 +50,17 @@ def _ids(rows: List[str]) -> List[str]:
     return out
 
 
+def _fixed_rows() -> List[str]:
+    """已修复项：第一节的 F/B 表 + 二·B 安全验收表里标“已修”的行。
+
+    卡53 把 HTTP API 安全的 B-15–B-18 单独放在「二·B」表，B-19 是加固记录、
+    不是修复项；统计只数标了“已修”的行，避免把记录项混进已修复数。
+    """
+    rows = _rows("一、", "F-") + _rows("一、", "B-")
+    rows += [row for row in _rows("二·B", "B-") if "已修" in row]
+    return rows
+
+
 def test_bugs_file_exists_and_has_three_tables() -> None:
     assert BUGS.exists(), f"缺少 {BUGS}"
     titles = list(_sections())
@@ -59,7 +70,7 @@ def test_bugs_file_exists_and_has_three_tables() -> None:
 
 def test_every_entry_appears_exactly_once() -> None:
     all_ids = _ids(_rows("一、", "F-")) + _ids(_rows("一、", "B-"))
-    all_ids += _ids(_rows("二、", "B-")) + _ids(_rows("三、", "P-"))
+    all_ids += _ids(_rows("二、", "B-")) + _ids(_rows("三、", "P-")) + _ids(_rows("二·B", "B-"))
     duplicated = {i for i in all_ids if all_ids.count(i) > 1}
     assert not duplicated, f"同一条缺陷出现在多张表里：{duplicated}"
 
@@ -72,7 +83,7 @@ def test_open_entries_carry_a_level() -> None:
 
 
 def test_fixed_entries_carry_evidence() -> None:
-    for row in _rows("一、", "F-") + _rows("一、", "B-"):
+    for row in _fixed_rows():
         assert "引证" in row, f"已修复项必须写「引证：…」，否则无法复查：{row}"
 
 
@@ -90,4 +101,4 @@ def _claimed(label: str) -> int:
 def test_stats_match_the_tables() -> None:
     assert _claimed("开放缺陷") == len(_rows("二、", "B-"))
     assert _claimed("待真机确认") == len(_rows("三、", "P-"))
-    assert _claimed("已修复") == len(_rows("一、", "F-")) + len(_rows("一、", "B-"))
+    assert _claimed("已修复") == len(_fixed_rows())

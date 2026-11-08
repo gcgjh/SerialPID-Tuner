@@ -62,6 +62,7 @@
 | B-04 | `.gitignore` 与文档曾按「工作区保留 `SerialPID-Tuner.spec`」维护：忽略规则带着相关注释，五份文档把它写成与一键脚本等价的构建入口。实际该文件从未入库，打包完全由 `scripts/build.bat` / `build.sh` 的命令行参数驱动 | 文档给出了不存在的构建入口，`pyinstaller SerialPID-Tuner.spec` 首步即失败，读者容易误判「仓库漏文件」甚至自补一份 spec 造成二次污染 | 已修正：删除失效注释，改为按构建副产物忽略 `*.spec`；五份文档统一为「不以 spec 作为构建入口」。引证：`.gitignore:15-17`（`*.spec` + 说明注释）、`docs/RELEASE_CHECKLIST.md:95`、`docs/development.md:281-283`、`docs/TEST_REPORT.md:75,83-85,138-140`、`docs/CHANGELOG.md:179,185-192`、`docs/TASKS.md:134`；全库 md 已无"以 spec 为入口"表述。提交 `6871a08`（`git log -S "不以 spec 作为构建入口"`） |
 | B-03 | `docs/ITERATION.md` 勾选状态滞后：通信层 / GUI / 模拟器等已完成项仍标未完成 | 路线图未随迭代同步，快速迭代后勾选落后于代码 | 本轮已就证同步 `docs/ITERATION.md:22-25`：缩放复位并入已完成项并注明「跟随最新 / 适应全部」，链路质量统计（card28）勾为完成，仍缺的「多曲线显隐 / 错误日志落盘 / 命令级 ACK 超时」保留未勾并指向 B-05、B-07。引证：`docs/ITERATION.md:22-25`（本次改动）+ `pc/serialpid/gui/plot_panel.py:214-215`（工具条按钮）+ `pc/serialpid/link_stats.py` |
 | B-12 | `test_fifty_reconnects_do_not_grow_resources` 在并发负载下偶发失败（报"仿真线程残留 4 条"） | 断言用**进程级** `threading.enumerate()` 判"没有 SimEngine 线程"，而引擎 `stop()` 是异步收尾：负载下 4 条刚收到停止信号的线程仍在 `sim/engine.py:201` 的 `time.sleep` 切片里，断言时刻正好落在它们退出前——线程栈已取证（卡44 dump 到 `docs/soak/full-run2.log`）。同时刻其余读数与"泄漏"完全矛盾：引擎 weakref 全死、句柄 362→362、线程 44→44、Python 内存 +0.12 MB、信号 receiver 数不变。**结论：产品无缺陷，坏的是测试判据** | **状态：测试判据修正，产品无缺陷**（卡48）。判据从"扫全进程的线程名"改为"本引擎自己的那条线程 `is_alive()`"：`_one_cycle` 在点「断开」**之前**握住 `engine._thread`（`stop()` 会先 `self._thread = None`，断开后引擎已不认识自己的线程，weakref 也问不了），断言用 `pc/tests/async_wait.py::wait_threads_dead` 每 50 ms 轮询一次、上限 3 s，失败信息带 `describe_threads`（名字 / ident / 卡在文件:行）。卡44 的临时 dump 插件已**转正**：`pc/tests/conftest.py::pytest_runtest_makereport` 在任意用例失败时自动追加 `thread dump`（当时线程列表与栈，滤掉 pytest 自身帧）。同批把 `pc/tests/test_comm_disconnect.py` 两处 0.5 s 固定窗口改成 2 s 轮询 + 线程栈（`test_reconnect_cycles_no_thread_growth` 也由按名字改为按线程对象比对），写法统一收在 `pc/tests/ASYNC_ASSERTIONS.md`。**未重跑掩盖**：4 h 压测并行下先复现 2 次失败再改断言（`docs/soak/full-run2.log`、`full-run4.log`）；改后本机全量**连续 10 次 593 passed / 6 skipped / 52 subtests、零失败**（Windows offscreen，在 HEAD 的干净工作树里跑，单次 94–102 s）。引证：`pc/tests/test_reconnect_resources.py::_one_cycle` 与断言、`pc/tests/async_wait.py`、`pc/tests/conftest.py`、`pc/tests/ASYNC_ASSERTIONS.md`、`docs/soak/full-run2.log` |
+| B-08 | `fw_ver` 三处口径曾不一致：模拟器默认与回环用例沿用 1.0 示例值 `0x10`，固件基线是 `PID_FW_VERSION=2u`（`0x02`），首联第 2 步会把模拟器判成"固件版本不对" | 模拟器/用例的示例值早于固件版本上调，未随 `PID_FW_VERSION` 同步 | **2026-11-08 已修复（卡55）**：`pc/serialpid/sim/engine.py:116` 默认改 `fw_version: int = 0x02`；`pc/tests/test_comm_loopback.py:42` 构造与 `:86` 断言同步改 `0x02`；新增守护用例 `pc/tests/test_fake_mcu_thin.py::test_sim_default_pong_matches_firmware_version` 断言默认 PONG 的 `fw_ver=0x02`。引证：固件唯一真相 `mcu/Inc/pid_app.h:40`（`PID_FW_VERSION 2u`）；`docs/PROTOCOL.md` §6.1 版本表 `v0.2.0 -> 0x02`；`docs/bringup.md` 自测记录已回填"模拟器已按 0x02 对齐"。长期单一来源做法仍留在下轮优化，不在本卡展开 |
 
 ## 二、仍存在（开放）
 
@@ -72,12 +73,11 @@
 | B-01 | 低 | `PONG.status` 不会返回 IDLE：`mcu/Src/pid_app.c:93-96` 的 `app_status()` 只有 `return app->step_active ? PID_STATUS_STEPPING : PID_STATUS_RUNNING;`，无 IDLE 分支；上电即 RUNNING，手动停止 / 中止后也回 RUNNING。协议侧 `pc/serialpid/protocol.py:64-69` 冻结的 `PongStatus` 仍定义 `IDLE=0`，但无产生路径；模拟器同源（`pc/serialpid/sim/engine.py:378-379`）。`mcu/test/app_host_test.c:126` 更把 `PID_STATUS_RUNNING` 锁成期望值，改语义要同时改这条断言。**未实机确认**：首联八步 0/8 未执行（见 P-05），没有实测注记可补，只能记"待真机确认" | 上位机无法通过心跳区分「未使能 / 脱机」与「已使能运行」；协议枚举里的 IDLE 目前是死值 | 先定 IDLE 的产品语义（脱机 / 手动停止 / 未使能），再补状态转换；同时改 `app_host_test.c:126` 与模拟器 `_status()`，否则三处互相打脸 |
 | B-02 | 低 | 接线口径仍待硬件：`docs/wiring.md` 已存在并与 `user_guide.md` 互链，含 USB-TTL 交叉接线、GND 共地、3.3V TTL 电平三条要点（`wiring.md` 第 2 节给的是 USART1 通用映射 PA9=TX / PA10=RX，并写明"具体引脚以你的 CubeMX USART1 配置为准"） | 换用非 USART1 或其它型号时需按实际引脚重核表内映射；传感器 / 执行器接口与标定值仍未定 | 硬件选型拍板后回填实物引脚、通道与标定值 |
 | B-05 | 低 | 功能缺口已缩小但未清零：**已补齐**预设管理（保存 / 加载 / 删除 / 重命名，加载只填界面不下发，card13；`pc/tests/test_param_preset_ui.py`）、链路质量统计（card28：`link_stats.py` + 状态栏质量灯）、曲线缩放复位（`gui/plot_panel.py:214-215`「跟随最新」/「适应全部」两个工具条按钮，:335 适应全部拉到全量并停在自由模式）、暂停 / 继续、清空、时间窗下拉、纵轴自动。**仍未接入**：① 多曲线显隐切换——`plot_panel.py` 只有一个 `QCheckBox`「纵轴自动」（:211），无单曲线显示开关；② 错误日志落盘——`pc/serialpid` 全库无 `logging.FileHandler` / `RotatingFileHandler` / `basicConfig` 命中，`gui/log_panel.py` 的"导出"只导出遥测样本 CSV（:38、:77），不是事件日志文件（19:56 复搜 `pc/serialpid` 全库：无 `FileHandler` / `RotatingFileHandler` 命中；`plot_panel.py` 仍只有 :211 一个「纵轴自动」复选框） | 两条都属体验项，不影响基础调参闭环；但掉线后的现场无从复盘（无日志文件） | v0.2 剩余体验项；落盘建议与帧日志（`frame_log`）同源，一次写入文件、界面只读尾部 |
-| B-06 | 低 | 模拟器口径已过时重写（不是删除）：离线模拟器**已是闭环**——`SimEngine`（协议会话 / PID / 阶跃状态机）+ `Plant`。已建模：对象增益 `gain`、两级惯性串联 `tau1_s` / `tau2_s`（`tau2_s<=0` 退化为一阶）、纯延迟 `delay_steps`（0–1000 拍，`MAX_DELAY_STEPS=1000`）、测量噪声 `noise_std`、测量量化 `quantum`、执行量饱和 0–100；PID 为固定周期位置式，含积分限幅（`pc/serialpid/sim/engine.py:51 INTEGRAL_LIMIT=50.0`，:233-238 积分夹取 + 输出钳位）。`docs/simulation.md` §2 给 8 个场景预设（快速小惯性 / 慢速大惯性热对象 / 大延迟对象 / 带噪声传感器 / 大增益易振荡 / 执行器饱和 / 粗糙量化 / 纯延迟主导），每个对应一类真实对象。**仍未建模**：执行器动态（阀门死区 / 回差 / 速率限制）、对象参数随工况漂移（温升改变 τ 与 gain）、环境扰动与多回路耦合、传感器动态与安装延迟、真实采样抖动与线缆干扰；微分项无滤波（`engine.py:235` 直接 `(err-last_err)/dt`），无微分先行、无设定值权重、无输出速率限制（card44 19:56 复核：参数名与 `plant.py:43-47`、积分限幅 `engine.py:51 INTEGRAL_LIMIT=50.0`、输出钳位 `:49 / :86` 均未变，行号已按现文件更新） | **模拟器上调出来的 Kp / Ki / Kd 不能直接搬到真机**：它只是数学替身，模拟器上"刚好不振荡"的参数到真机上仍可能振荡或超调。模拟器是本轮的**离线闭环**结论，不是真机结论；原因已从"没闭环"变为"闭环但对象模型仍是简化体"（缺执行器动态 / 参数漂移 / 扰动 / 传感器动态 / 采样抖动） | v0.3 真机联调以实物曲线为准；引用模拟器结论时一律注明"离线闭环模拟"。下一步若要提精度，优先补执行器死区 / 速率限制与对象参数漂移，而不是加更多预设 |
+| B-06 | 低 | 模拟器口径已过时重写（不是删除）：离线模拟器**已是闭环**——`SimEngine`（协议会话 / PID / 阶跃状态机）+ `Plant`。已建模：对象增益 `gain`、两级惯性串联 `tau1_s` / `tau2_s`（`tau2_s<=0` 退化为一阶）、纯延迟 `delay_steps`（0–1000 拍，`MAX_DELAY_STEPS=1000`）、测量噪声 `noise_std`、测量量化 `quantum`、执行量饱和 0–100；PID 为固定周期位置式，含积分限幅（`pc/serialpid/sim/engine.py:51 INTEGRAL_LIMIT=50.0`，:233-238 积分夹取 + 输出钳位）。`docs/simulation.md` §2 给 8 个场景预设（快速小惯性 / 慢速大惯性热对象 / 大延迟对象 / 带噪声传感器 / 大增益易振荡 / 执行器饱和 / 粗糙量化 / 纯延迟主导），每个对应一类真实对象。**仍未建模**：执行器动态（阀门死区 / 回差 / 速率限制）、对象参数随工况漂移（温升改变 τ 与 gain；2026-11-08 卡51 补记：漂移现在**可以测量**——用 `pc/serialpid/ident` 对不同时段/阶跃段分别辨识 gain/τ 再对比，口径见 `docs/IDENTIFICATION.md`，但模拟器本身仍不建模漂移）、环境扰动与多回路耦合、传感器动态与安装延迟、真实采样抖动与线缆干扰；微分项无滤波（`engine.py:235` 直接 `(err-last_err)/dt`），无微分先行、无设定值权重、无输出速率限制（card44 19:56 复核：参数名与 `plant.py:43-47`、积分限幅 `engine.py:51 INTEGRAL_LIMIT=50.0`、输出钳位 `:49 / :86` 均未变，行号已按现文件更新） | **模拟器上调出来的 Kp / Ki / Kd 不能直接搬到真机**：它只是数学替身，模拟器上"刚好不振荡"的参数到真机上仍可能振荡或超调。模拟器是本轮的**离线闭环**结论，不是真机结论；原因已从"没闭环"变为"闭环但对象模型仍是简化体"（缺执行器动态 / 参数漂移 / 扰动 / 传感器动态 / 采样抖动） | v0.3 真机联调以实物曲线为准；引用模拟器结论时一律注明"离线闭环模拟"。下一步若要提精度，优先补执行器死区 / 速率限制与对象参数漂移，而不是加更多预设 |
 | B-07 | 低 | 命令级应答超时仍缺：`pc/serialpid/comm.py`、`comm_qt.py`、`gui/main_window.py` 里只有 `pack_pid_ack` / `unpack_pid_ack` 的编解码，没有针对 `PID_ACK` 的定时器或超时判定（全文件 grep `ACK` 无超时逻辑）。链路级看门狗已覆盖链路死活（card28 / card32）：`comm.py` 的 `set_heartbeat` / `clamp_heartbeat` / `reset_stats`，心跳**默认关**（`main_window.py` 默认 0.0）、可在「工具 → 链路设置…」运行期开启并改周期，连续 3 次无 `PONG` 且同窗口无任何帧才判 `heartbeat-timeout` | 固件收下命令却不回 ACK 时，界面不会单独报「应答超时」，只能靠心跳判死（且心跳默认关）或人工从曲线看出没动作；这类"命令静默失败"最难排查 | 保留观察：心跳已覆盖"链路是否活着"，命令级超时待真机联调后再决定是否需要；若做，落在 `main_window` 的下发路径（发送时挂一次性定时器，收到对应 ACK 即撤销） |
-| B-08 | 中 | `fw_ver` 三处口径仍不一致（真缺口，本轮未修）：① 模拟器默认 `pc/serialpid/sim/engine.py:116` `fw_version: int = 0x10`；② 用例把它写死——`pc/tests/test_comm_loopback.py:42` 注释写 `# fw_ver 1.0`、构造 `struct.pack("<BB", 0x10, 1)`，`:85-86` `assert (fw_ver, status) == (0x10, 1)`；③ 固件基线 `mcu/Inc/pid_app.h:39-40` `PID_FW_VERSION 2u`（0x02），`docs/bringup.md:146-148` 已按 0x02 修正（F-10）。`docs/bringup.md:564-565` 的自测记录仍写着"模拟器 PONG `fw_ver=0x10`，与固件 `PID_FW_VERSION=2` 不一致，见 BUGS B-08"——这句是未修事实的如实记录，修好 B-08 时必须同步改掉，不能两处口径互相打架（行号 2026-11-07 19:56 复核：原文在 564–565 行，卡39 记的 508–509 已随文档增补偏移） | 首联第 2 步版本对照会把模拟器判成"固件版本不对"；`tools/bringup_check.py` 对模拟器干跑时实测触发 WARN 已记录。模拟器上看到的版本号不代表固件 | 下轮一并改：`sim/engine.py:116` 默认对齐 0x02，`test_comm_loopback.py:42,86` 期望值改 0x02（这两处必须同一次提交改完，否则用例红）；长期做法是让 `fw_ver` 走协议基线常量单一来源，固件 / sim / PC 都从它取值 |
 
-| B-09 | 低 | **待确认**：长稳压测首轮读出的"资源漂移"是否真实。事实链：① 10 分钟空跑基线（`docs/soak/baseline-10min-20261107.csv`）句柄 310→278、线程 38→27，内存 99.3→100.2 MB；② 加上 `--warmup-s 60` 后同数据判定窗口内仍有缓慢收敛（`docs/soak/baseline-3min-20261107.csv`：句柄 286→278、线程 28→25）；③ 4 h 档（`docs/soak/soak-4h-20261107-1934.csv`，19:34 启动）的读数：t≈21 min 时 rss 100.3→111.7 MB、曲线队列刚填满 20000 点；t≈26.5 min（20:01 复核）rss **111.76 MB**（与 21 min 相差 0.03 MB，已进入平台）、句柄 307、线程 35、`fps` 20.3、坏帧 0、`errors=0` | 若坐实"缓慢收敛不是一次性行为"，长期挂机会慢慢吃掉句柄/线程；若坐实"内存随队列封顶而停"，则旧读数属夹具误报。两种结论都会影响"能不能挂着跑一夜"的判断 | **待 4 h / 8 h 两档跑完定罪**（卡38 已起跑，报告落 `docs/soak/soak-4h-*.md` / `soak-8h-*.md`）。定罪前不改阈值、不写"已修复"；若确认是夹具误报，按卡38 的 `--warmup-s` 口径解释并在 `docs/SOAK_TEST.md` 记。旁证：并行任务卡的 `pc/tests/test_reconnect_resources.py` 注释里记着"30 分钟后 RSS 在队列满载后稳定 111.7 MB，属有界缓冲填充"，与本档 21→40 min 的 111.73→111.84 MB 互相印证 |
-| B-11 | 低 | 离线模拟器不校验 PID 参数范围：`pc/serialpid/sim/engine.py:303-306` 收到 `PID_SET` 后直接 `self.kp, self.ki, self.kd, self.sp = kp, ki, kd, sp` 并回 `PID_ACK(result=0)`，无上下限 / 有限性校验；内置模拟器与 `tools/fake_mcu.py`（第 67-71 行建同一个 `SimEngine`）同源。实测证据：`docs/bringup.md:564-565` 记录首联脚本离线演练第 3 步 **FAIL**（"模拟器未拒绝 `Kp=1e9`，属模拟器缺口"）；card44 另做了直连复现（2026-11-07 19:59，`SimEngine(transport=桩)` + `handle_frame(PacketType.PID_SET, pack_pid_set(1e9, 0, 0, 25))`）→ 回出一帧 `PID_ACK`（0x11）且 `engine.kp == 1e9`，确实没有拒绝。对照固件侧：`mcu/test/app_host_test.c` 的「NaN 参数回 BAD_PARAM」本轮 PASS（MCU 主机测试 19:57 全通过） | 离线演练里"越界参数被拒"这条防线永远测不出来；首联第 3 步在模拟器上必然 FAIL，容易被读成"固件有问题" | 在 `SimEngine` 的 `PID_SET` 分支补范围校验（范围与 `config.py` / `PAYLOAD_FMT` 同源），越界回 `BAD_PARAM` 并记一条事件；同步改 `docs/bringup.md` 那句"属模拟器缺口"。属离线夹具修正，不涉及固件 |
+
+| B-11 | 低 | 离线模拟器不校验 PID 参数范围：`pc/serialpid/sim/engine.py:303-306` 收到 `PID_SET` 后直接 `self.kp, self.ki, self.kd, self.sp = kp, ki, kd, sp` 并回 `PID_ACK(result=0)`，无上下限 / 有限性校验；内置模拟器与 `tools/fake_mcu.py`（第 67-71 行建同一个 `SimEngine`）同源。实测证据：`docs/bringup.md:564-565` 记录首联脚本离线演练第 3 步 **FAIL**（"模拟器未拒绝 `Kp=1e9`，属模拟器缺口"）；card44 另做了直连复现（2026-11-07 19:59，`SimEngine(transport=桩)` + `handle_frame(PacketType.PID_SET, pack_pid_set(1e9, 0, 0, 25))`）→ 回出一帧 `PID_ACK`（0x11）且 `engine.kp == 1e9`，确实没有拒绝。对照固件侧：`mcu/test/app_host_test.c` 的「NaN 参数回 BAD_PARAM」本轮 PASS（MCU 主机测试 19:57 全通过） | 离线演练里"越界参数被拒"这条防线永远测不出来；首联第 3 步在模拟器上必然 FAIL，容易被读成"固件有问题" | 在 `SimEngine` 的 `PID_SET` 分支补范围校验（范围与 `config.py` / `PAYLOAD_FMT` 同源），越界回 `BAD_PARAM` 并记一条事件；同步改 `docs/bringup.md` 那句"属模拟器缺口"。属离线夹具修正，不涉及固件。**2026-11-08（卡55）补记**：固件侧量程校验已补齐（`PID_GAIN_ABS_MAX` / `PID_SP_ABS_MAX`，见 `docs/PROTOCOL.md` §4.3），本条现在只剩离线模拟器夹具；模拟器仍不回 `BAD_PARAM`，所以首联脚本干跑第 3 步仍会 FAIL |
 
 ## 二·A、观察中（证据在积累，暂不判缺陷）
 
@@ -88,6 +88,21 @@
 | --- | --- | --- | --- | --- |
 | B-13 | 低 | **观察中**：慢扰动补偿期间 OUT 持续爬升与 \|err\| 收窄的联动，是积分行为的实证，不是已知缺陷。证据（同一轮 Ki=0.15 运行，`docs/telemetry/2026-11-07/Ki015_19.6min_20000frames.csv`，20000 帧四等分）：\|err\| 均值 0.145 → 0.153 → 0.060 → 0.052，err 均值 +0.074 → −0.031 → +0.054 → +0.052（符号来回翻），OUT 段首 8.43 → 12.07 → 11.72 → 13.90 → 15.74（累计 +7.31）。后半段 PV 在 SP 两侧小幅穿越，OUT 仍整体向上，说明积分项在补一个随时间增大的慢扰动（热损失 / 环境降温），而不是单靠比例项压误差；补偿到位后误差带收窄约一半，末 1200 帧 \|err\| 均值 0.0241、最大 0.053 | 目前是“好现象”：说明积分限幅（`INTEGRAL_LIMIT=50.0`）没有提前卡死，也没有积分饱和造成的长时间单向超调。风险在于这是单次 1/1600 工况；若换对象后 OUT 长期顶到 100（执行器饱和），同一套 Ki 会退化成“积分饱和 + 误差带变宽”，而现有清单没有这条判据 | 继续观察：下一轮换对象 / 加大扰动时复算四段 \|err\| 与 OUT 斜率；若出现 OUT 触顶且 \|err\| 不降，升级为“积分饱和”缺陷并补 `docs/CASE_STUDY.md` 的反例。判据先记在这里，不改代码 |
 | B-14 | 低 | **观察中**：压测进程与 UI 共存时的 CPU 竞争会让渲染降频。时间线：19:34:56 `scripts/soak_night.ps1` 拉起 4 h soak（PID 5388），21:34 用户报界面卡顿；同期并行跑 pytest 时实测单帧渲染 5–9 ms，干净环境约 1 ms；卡42 的 4 h 数据里 GUI 单帧 1.18 ms、`fps` 20.3、坏帧 0、`errors=0`，说明 GUI 本身健康，降频来自 32 逻辑核上的进程争抢 / Python GIL 与 Qt 事件循环调度，不是渲染路径回归 | 长稳压测与日常调参同时进行时，用户会把“机器忙”误判成“上位机变卡”；目前没有自动区分“GUI 自身慢”与“整机负载高”的读数，只能靠人工对比干净基线 | 观察中，暂不改代码：后续在压测报告里固定记录“同机并行负载 / 单帧耗时 / CPU 占用”三列，给出“GUI 健康但机器忙”的判读口径；若干净环境下单帧也持续 >5 ms，再按真实渲染缺陷立项 |
+
+## 二·B、HTTP API 安全验收（卡53，2026-11-08）
+
+按卡片口径分三类：**崩溃类立即修**、**语义类修复**、**加固类记录**。七面攻击套件见
+`pc/tests/test_api_security.py`（74 例，随全量回归常驻），安全模型见 `docs/AI_API.md` §9。
+
+| 编号 | 分类 | 现象（修前实测） | 根因 | 处置与引证 |
+| --- | --- | --- | --- | --- |
+| B-15 | 崩溃类（已修） | `POST /api/pid` 带 400 位整数的合法 JSON（`{"kp": 999…9}`）→ **500 `{"error":"internal","message":"OverflowError: int too large to convert to float"}`**。同时把异常文本回给了调用方 | `_parse_number` 直接 `float(raw)`，`int→float` 溢出抛 `OverflowError`，`_validate_fields` 只捕 `ValueError`，漏到 `_serve` 的兜底 `except Exception` | 在 `_parse_number` 里捕 `OverflowError` 改抛 `ValueError`（调用方输入问题永远不许变成 500）。引证：`pc/serialpid/api/server.py::_parse_number`；`pc/tests/test_api_security.py::test_range_injection_rejected[400digit-int]`（400 且 `runtime.writes == []`） |
+| B-16 | 崩溃/可用类（已修） | 真发 10 MB body：服务端在**读取之前**判超限并 `close`，客户端侧只看到 `ConnectionAbortedError(WinError 10053)`，读不到 413，无法判断是"请求太大"还是"服务挂了" | `_read_body` 抛 `ValueError` → 直接 413 + 关连接，超量数据还留在内核缓冲里 → RST | 新增 `_BodyTooLarge` + `_discard_body()`：先有界（≤8 MiB、单块 64 KiB、2 s 超时）读掉超量部分再回 413。同时把"`Content-Length` 非法"从 413 改判 400 `bad_request`（413 只留给真的超限）。引证：`server.py::_discard_body`；`test_api_security.py::test_ten_megabyte_body_returns_readable_413`、`test_malformed_content_length_is_400` |
+| B-17 | 语义类（已修） | `POST /api/pid` 完全不看 `Content-Type`：`text/plain` 体 + 合法 JSON 也 200 并真下发。token 默认空 ⇒ 本机任意网页可用"简单请求"（无预检）跨站写入 PID 参数 | 只解析 body、不校验媒体类型；响应也没有任何 CORS 头，浏览器侧没有任何拦截点 | 加关卡：POST 带 body 且带 `Content-Type` 时只认 `application/json`（带 charset 允许），否则 `400 unsupported_media_type`；**缺头仍放行**（兼容极简客户端）。响应补 `X-Content-Type-Options: nosniff`。引证：`server.py::_serve` 的 mime 分支；`test_api_security.py::test_non_json_content_type_is_rejected`（400 且零下发）、`test_content_type_with_charset_is_accepted`、`test_missing_content_type_is_tolerated` |
+| B-18 | 语义类（已修） | `500` 响应体是 `f"{type(exc).__name__}: {exc}"`：实测把 `FileNotFoundError: C:\Users\shehu\.serialpid\config.json` 原样回给调用方——异常类名 + 绝对路径，正是卡片第 7 面禁止的内容 | 兜底分支把异常文本直接拼进响应体 | 改成固定文案 `INTERNAL_ERROR_BODY`（不含类名 / 文本 / 路径 / 栈），异常仍由 `_LOG.exception` 落日志；响应序列化失败（如运行时混进 NaN）也回落同一段 500，不再无声断连。引证：`server.py::INTERNAL_ERROR_BODY`、`_send_json`；`test_api_security.py::test_500_body_does_not_leak_internals`（同时断言日志里仍有异常）、`test_500_body_is_identical_across_different_failures`、`test_nan_in_runtime_status_is_readable_500` |
+| B-19 | 加固类（记录，未改行为） | ① `http_api.token` 配错（非字符串或 >128 字符）时 `load_config` **置空并只给 warning**，等于静默关掉鉴权；② 服务端无法识别"自动调参运行中"，写端点不会返回 `409`，人机/多客户端互斥全靠使用者自觉；③ 无速率限制、无 per-client 身份与审计日志；④ 支持 `chunked` 传输（明确 400，不挂连接） | 单用户桌面工具的定位：token 是"防手滑"不是身份体系；引入租约/会话会把复杂度抬到多租户服务的量级，且租约误用会造成 API 永久 409 | 不改代码，改为**写死语义 + 用例钉住**：`docs/AI_API.md` §9.3（token 局限，含"启动后核对 `token_required`"的运维动作）、§9.4（并发与互斥：单写锁、人机不串账、后写生效、不做 409 的理由）、§9.1（不做的五项加固项）。引证：`test_api_security.py::test_fifty_concurrent_writes_all_get_definitive_answers`、`test_ui_ack_does_not_settle_api_request`、`test_ui_write_after_api_write_is_the_effective_one`、`test_token_compare_is_constant_time` |
+
+> 卡53 未改产品行为（除 B-15/B-16/B-17/B-18 四处修复）；`/api/step` 仍 501，没有新增写端点。
 
 ## 三、待真机确认（开放，主机侧无法闭环）
 
@@ -107,47 +122,49 @@
 ## 四、已过时 / 被取代（处置与去向）
 
 本轮**没有整条删除**：两条旧表述被新现实取代，按"就地改写、编号保留"处理，去向写在这里，
-避免读者在 CHANGELOG 与清单之间找不到对应关系。
+避免读者在 CHANGELOG 与清单之间找不到对应关系。另有 **B-09** 长稳三证同向后按“关案”
+处理，编号保留、不再计入开放缺陷。
 
 | 编号 | 原描述（已过时） | 被什么取代 | 去向 |
 | --- | --- | --- | --- |
 | B-05（部分） | "尚未接入 GUI 的有：曲线缩放复位、多曲线显隐切换、错误日志落盘"，且把"链路质量统计"列为缺口 | 缩放复位已由 `plot_panel.py:214-215`「跟随最新 / 适应全部」实现；链路质量统计已由 card28（`link_stats.py` + 状态栏质量灯）实现 | 已写入第二节 B-05 的"已补齐"清单，并在 `docs/ITERATION.md` 的勾选同步（B-03）里体现；B-05 编号保留，只剩显隐与日志两项 |
 | B-06（整条） | "离线模拟器是简化一阶惯性植物 + 简易 PID，非线性、滞后、噪声、饱和均未建模" | 已过时：card27 起模拟器是闭环 `SimEngine` + 可配置 `Plant`（两级惯性 / 纯延迟 / 噪声 / 量化 / 饱和 / 积分限幅，8 场景预设），见 `docs/simulation.md` §2 | 本文件第二节 B-06 已按新现实重写；**"模拟器调参结果不能直接用于真机"这条提醒保留**，改为"仍未建模项"清单 + 适用边界声明 |
 | B-10 | 真机目标板双线并存（H750 主路线 / ESP32 未收敛） | 2026-11-08 卡50 定案：ESP32 为当前唯一可用真机路线（首联 1–5 PASS、闭环 16+ 分钟 1/1600）；H750 工程保留但挂起，USART1 修正版未回烧 | 已回填 `docs/bringup.md` §0/§9；P-01/P-02 的 H750 部分标“挂起”；不再计入开放缺陷 |
+| B-09（整条） | “长稳压测是否存在缓慢内存泄漏”待 4 h / 8 h 定罪 | 2026-11-08 卡54 定论：三份证据同向——30 min tracemalloc 分代（满载后 +2.6 MB/h，Top20 中 87.6% 是 `TelemetryBuffer(maxlen=20000)`）、4 h 档（0.9 MB/h、坏帧 0）、8 h 中断样本（2.47 h，满载后 0.96 MB/h、末 30 min 0.49 MB/h、`errors=0`；用户决策关机中止，非异常） | 报告 `docs/soak/soak-8h-20261107-1934-interrupted.md`；8 h CSV 归档并标“用户决策中止，非异常”；本条判定**无罪**、不再计入开放缺陷 |
 
 ## 五、开放缺陷统计与优先级（card44 复核）
 
-统计口径：只数判定为"仍存在"的 B 类与"待真机确认"的 P 类；已修复 13 条（F-01–F-10、
-B-03、B-04、B-12），有引证、可复查。其中 **B-12 是"测试判据修正，产品无缺陷"**（卡48：
+统计口径：只数判定为"仍存在"的 B 类与"待真机确认"的 P 类；已修复 14 条（F-01–F-10、
+B-03、B-04、B-08、B-12），有引证、可复查。其中 **B-12 是"测试判据修正，产品无缺陷"**（卡48：
 判据改实例级 + 有界轮询，产品侧线程按 `SimEngine.stop()` 正常退出，见上表该行），
 列在已修复里只为编号留痕，不计产品缺陷。card44 复核后开放项从 6 条增至 9 条；card50 收口时
 B-10 已收敛（ESP32 主 / H750 挂起），开放 B 类降为 8 条，B-09 待 8 h 档收尾；
-另有 B-13 / B-14 两条**观察中**（见「二·A」，不计入本表）。
+**card55 修复 B-08 后开放 B 类降为 7 条，唯一“中”级清零；卡54 关案 B-09 后降到 6 条**；
+另有 B-13 / B-14 两条**观察中**（见「二·A」，不计入本表）；
+card53 的安全验收把 B-15–B-18 四条例为**已修复**（崩溃类 1 + 可用类 1 + 语义类 2），
+B-19 是"加固类记录"（只写死语义、未改行为），两者都不改变开放 B 类的数量。
 
 | 项 | 数量 | 说明 |
 | --- | --- | --- |
-| 开放缺陷（B 类） | 8 | B-01、B-02、B-05、B-06、B-07、B-08、B-09、B-11（B-10 已收敛为 ESP32 主 / H750 挂起；B-09 待 8 h 档收尾） |
+| 开放缺陷（B 类） | 6 | B-01、B-02、B-05、B-06、B-07、B-11（B-08 已修复；B-09 已关案；B-10 已收敛） |
 | 待真机确认（P 类） | 5 | P-01–P-05，全部卡在硬件 / 上板前置 |
-| 已修复 | 13 | F-01–F-10、B-03、B-04、B-12 |
-| 严重度分布 | 低 7 / 中 1 / 高 0 | 唯一“中”是 B-08（误导首联第 2 步）；B-10 已收敛，不再计入开放 |
+| 已修复 | 18 | 本节「一、已修复」10 + 4 = 14（F-01–F-10、B-03、B-04、B-08、B-12），加卡53「二·B」已修的 B-15–B-18 四项 |
+| 严重度分布 | 低 6 / 中 0 / 高 0 | B-08（唯一“中”）已由卡55 修复，B-09 已关案，开放项全部为低 |
 
 **建议下一批（v0.3 前）的修复顺序**，依据是"会不会把人带错 × 是否阻塞真机结论"：
 
-1. **B-08**（中）——首联第 2 步直接误判版本；改动面小（`sim/engine.py:116` + `test_comm_loopback.py:42,86`
-   同一次改完），但必须先修，否则真机联调第一屏就在错误信息上做判断。
+1. **B-08（已修复，卡55）**——模拟器与回环用例已统一到 `0x02`，首联第 2 步不再误判版本。
 2. **B-10（已收敛，卡50）**——目标板已定为 ESP32 主 / H750 挂起，P-01 / P-02 / P-03 的
    ESP32 口径已有实测；H750 恢复前仍标“挂起”，不再作为 v0.2.2 的阻塞项。
 3. **P-05 / P-01**（阻塞项）——19:56 复核本机无串口，前置回到"先插板"；八步 0/8 是
    **所有真机结论的前置**；它不修，B-01 / P-03 永远只能写"未确认"。
 4. **B-11**（低，已确认）——离线演练第 3 步必 FAIL，会被人误读成固件问题；改动只在
-   `SimEngine` 的 `PID_SET` 分支 + 一句文档，性价比最高。
-5. **B-09**（低，待确认）——4 h / 8 h 跑完（卡38 已起跑）先定罪再动；判成夹具误报就按
-   `--warmup-s` 口径解释，判成真实漂移才升级成修复卡。**不许在定罪前改阈值或写"已修复"**。
-6. **B-07**（低但高频）——命令静默失败是用户最难自查的故障类型，且心跳默认关（`main_window.py:101`
+   `SimEngine` 的 `PID_SET` 分支 + 一句文档，性价比最高（固件侧量程已由卡55 补齐）。
+5. **B-07**（低但高频）——命令静默失败是用户最难自查的故障类型，且心跳默认关（`main_window.py:101`
    `DEFAULT_HEARTBEAT_INTERVAL_S = 0.0`，19:56 复核仍为 0）；实现成本低。
-7. **B-05 剩余两项**（低）——错误日志落盘优先于曲线显隐：掉线现场无从复盘是"事后无法定位"。
-8. **B-01**（低）——依赖产品语义决策（IDLE 到底代表脱机还是未使能），排在真机联调之后。
-9. **B-02 / B-06**（低）——B-02 等硬件选型拍板（受 B-10 影响）；B-06 已是口径说明，
+6. **B-05 剩余两项**（低）——错误日志落盘优先于曲线显隐：掉线现场无从复盘是"事后无法定位"。
+7. **B-01**（低）——依赖产品语义决策（IDLE 到底代表脱机还是未使能），排在真机联调之后。
+8. **B-02 / B-06**（低）——B-02 等硬件选型拍板（受 B-10 影响）；B-06 已是口径说明，
    随发布前复核即可，不需要单独排期。
 
 ## 复现与定位
