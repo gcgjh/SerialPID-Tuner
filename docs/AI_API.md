@@ -1,43 +1,56 @@
 # 外部 AI 接入规范（本地 HTTP API）
 
-> **2026-11-08 状态：服务与接线为未提交草稿。** 本文件描述的目标端点与行为已经冻结；
-> `pc/serialpid/api/server.py` 与 `pc/serialpid/gui/api_bridge.py` 已在工作区出现，但都
-> **未纳入 0.2.2 提交**，也没有经过服务端用例验收。`tools/ai_tune_demo.py` 目前只能对测试桩
-> 或自建服务跑。不要把本文当成"上位机已可被外部 AI 直接连接"的说明书。
+> **2026-11-08 01:20 状态：服务与接线已落盘，并已在本机跑通过一轮真实闭环。**
+> 端点契约以 `pc/serialpid/api/server.py` 的实现为准（本文按实现逐字段复核过）；
+> `tools/ai_tune_demo.py` 已对它跑通「读 → 判 → 写 → 等 ACK → 观察 → 回滚 → 报告」，
+> 报告见 `docs/ai_tune/`。注意：跑通的是**内置模拟器**路径，真机参数整定另需人工确认。
 
-面向"外部 AI 在 PID 运行时读数据、写参数"的接入文档。API 只绑 `127.0.0.1`，
-实现计划见 `pc/serialpid/api/`，演示脚本见 `tools/ai_tune_demo.py`。
+面向"外部 AI 在 PID 运行时读数据、写参数"的接入文档。API 只绑 `127.0.0.1`。
 
-> 端口默认 `8321`；被占用时实现会顺延并写日志，实际端口看界面连接状态区的
-> `API :<port>` 小字，或 `config.json` 的 `http_api.port`。
+> 端口默认 `8321`；被占用时服务会向后顺延（最多 20 次到 `8340`），实际端口看
+> `/api/status` 的 `api.port`，或界面顶部的 `API :<port>` 小字，或 `config.json` 的
+> `http_api.port`。`http_api.enabled=false` 时整套端点不监听。
 > `http_api.token` 非空时，所有 `/api/*` 请求必须带 `X-Token: <token>` 头，否则 `401`。
+> 服务端比较用 `hmac.compare_digest`，长度不同也不会提前返回。
 
 ## 1. 端点一览
 
-| 方法 | 路径 | 参数 | 成功返回 | 语义 |
+| 方法 | 路径 | 参数 | 成功返回（顶层形状） | 语义 |
 | --- | --- | --- | --- | --- |
-| GET | `/api/status` | — | `{connected, channel, params:{kp,ki,kd,sp}, quality:{rtt_ms,bad_frames,loss}, uptime_s, samples}` | 当前连接状态、**最近一次 ACK 的生效参数**、链路质量摘要 |
-| GET | `/api/telemetry` | `limit`（默认 100，上限 5000） | `[{t_ms, sp, pv, out, err}, …]` 按时间升序 | 最近 N 条遥测；不足 N 条时返回实际条数 |
-| GET | `/api/telemetry/csv` | — | `text/csv`（UTF-8 BOM） | 与界面「导出 CSV」**同源同格式**，可直接存文件 |
-| GET | `/api/frames` | `limit`（默认 200，上限 5000） | `[{t_ms, dir, type, len, summary}, …]` | 帧日志最近 N 条，给出原始证据而不只是加工后的遥测 |
-| POST | `/api/pid` | `{kp, ki, kd, sp}` | `200` + 生效四值回显 | 改 PID 参数；与界面「下发 PID 参数」走同一条 pack→发送→等 ACK 路径 |
-| POST | `/api/sp` | `{sp}` | `200` + `{sp}` 回显 | 只改目标值；紧急停止也走这里（把 SP 恢复到安全值） |
-| POST | `/api/step` | `{amp, hold_ms}` | `200` + 阶跃序号 | 触发阶跃响应（二期，可选；未实现时返回 `501`） |
+| GET | `/api/status` | — | `{ok, connected, channel:{kind,target,baud}, params:{kp,ki,kd,sp,source,result,age_s}, link:{…}, samples, rate_hz, last_sample, fw_version, uptime_s, last_error, api:{host,port,token_required,port_note}}` | 连接状态 + **最近一次 ACK 的生效参数** + 链路质量 |
+| GET | `/api/telemetry` | `limit`（默认 100，上限 5000） | `{ok, limit, count, samples:[{t_ms,sp,pv,out,err}, …]}` | 最近 N 条遥测，**按时间升序**；`samples` 是数组，不是顶层裸数组 |
+| GET | `/api/telemetry/csv` | — | `text/csv; charset=utf-8`（带 BOM） | 与界面「导出 CSV」**同源同格式**，可直接存文件 |
+| GET | `/api/frames` | `limit`（默认 100，上限 5000） | `{ok, limit, count, frames:[{t_ms,dir,dir_label,type,name,len,payload,summary}, …]}` | 帧日志最近 N 条，给原始证据而不只是加工后的遥测 |
+| POST | `/api/pid` | `{kp, ki, kd, sp}` | `200` + `{ok, accepted, kp, ki, kd, sp, result}`（设备 ACK 回显） | 改 PID 参数；与界面「下发 PID 参数」同一条 pack→发送→等 ACK 路径 |
+| POST | `/api/sp` | `{sp}` | `200` + `{ok, accepted, sp, confirmed_by:"telemetry", message}` | 只改目标值；紧急停止也走这里 |
+| POST | `/api/step` | `{amp, hold_ms}` | —— | 二期功能，**当前恒返回 `501 not_implemented`**，调参脚本不依赖它 |
 
-`/api/pid` 与 `/api/sp` 的返回体就是**设备 ACK 回显**，不是"已提交"的乐观答复：
-拿到 `200` 才算生效，参数被设备拒绝时返回 `400` 并给出原因。
+`/api/pid` 的 `200` 是**设备 ACK 回显**，不是"已提交"的乐观答复；设备拒绝时回
+`400 {ok:false, error:"device_rejected", message:"…result=N…"}`。
+`/api/sp` 没有独立 ACK（`SP_SET` 帧设备不回 ACK），所以它靠**遥测回显**确认：
+服务端把 `sp` 下发后等新遥测里 `sp` 与目标差 ≤0.01 才回 200；等不到就 `504`。
 
 ## 2. 错误码与建议动作
 
+响应体统一是 `{"ok": false, "error": "<机器码>", "message": "<中文说明>"}`（部分分支还带
+`hint`），`error` 取值：`invalid_param` / `invalid_limit` / `bad_request` /
+`unsupported_media_type` / `body_too_large` / `unauthorized` / `not_found` /
+`method_not_allowed` / `not_connected` / `not_implemented` / `device_rejected` /
+`ack_timeout` / `dispatch_timeout` / `internal`。
+
 | 状态码 | 含义 | 建议动作 |
 | --- | --- | --- |
-| `200` | 已接受并拿到 ACK 回显 | 用回显值与预期比对，不一致以回显为准 |
-| `400` | 参数非法（非有限数、越界、缺字段） | 读 `error` 原因，修正后重发；**不要**用改小步长绕过去猜边界 |
-| `401` | `X-Token` 缺失或错误 | 到界面/`config.json` 取 `http_api.token`，不要重试风暴 |
-| `404` | 路径或端点不存在（含未实现的 `/api/step`） | 查本节端点表；升级版本后再调 |
-| `409` | 未连接（没插板、没连模拟器、链路已断） | 先 `/api/status` 确认 `connected`，再让人工接线/连接 |
-| `504` | 已发出但等 ACK 超时，**结果未知** | **查 `/api/status` 的 params**，不要立刻重发；确认未生效再补发 |
-| `500` | 服务端内部错误 | 记录响应体与时间点，重启上位机 API，必要时附 `docs/soak/*.log` |
+| `200` | 已接受并拿到 ACK / 遥测回显 | 用回显值与预期比对，不一致以回显为准 |
+| `400` | 参数非法（缺字段、非数字、`NaN/inf`、超出界面同源量程、float32 溢出），或设备拒绝（`device_rejected`） | 读 `message` 修正后重发；**不要**用改小步长去猜边界 |
+| `400` | 请求格式错：坏 JSON、空体、`Content-Length` 非法、`chunked`（不支持）、`Content-Type` 不是 `application/json`（`bad_request` / `unsupported_media_type`） | 按 `message` 改正请求本身；`Content-Type: application/json` 必须带对 |
+| `401` | `X-Token` 缺失或错误（`unauthorized`） | 到 `config.json` 取 `http_api.token`，不要重试风暴 |
+| `404` | 路径不存在（`not_found`） | 查本节端点表；`/api/step` 是 `501` 而不是 `404` |
+| `405` | 方法不对（如 `GET /api/pid`，`method_not_allowed`） | 用表里的方法 |
+| `409` | 未连接（`not_connected`） | 先看 `/api/status.connected`，再让人工接线/连接 |
+| `413` | 请求体超过 64 KiB（`body_too_large`） | POST 只该发四个数，检查是不是发错内容。服务端会先有界地排掉超量部分再回包，所以客户端能正常读到 413（不会被连接重置掩盖） |
+| `501` | 二期功能未实现（`not_implemented`，仅 `/api/step`） | 阶跃测试用界面面板 |
+| `504` | 等 ACK/回显超时（`ack_timeout`），或下发动作没能投到主线程（`dispatch_timeout`），**结果未知** | **查 `/api/status` 的 `params`**，不要立刻重发 |
+| `500` | 服务端内部错误（`internal`），响应体是**固定文案**，不含异常类名 / 路径 / 栈 | 记录时间点与响应体，重启上位机 API；详细异常只在上位机日志（logger `serialpid.api`）里 |
 
 `504` 的关键约定：帧可能仍在路上，重发会导致"同一参数下发两次"。演示脚本
 （`tools/ai_tune_demo.py`）在 `504` 时改成查询 `/api/status`，并在报告里记
@@ -52,7 +65,7 @@ curl -s http://127.0.0.1:8321/api/status
 # 带 token
 curl -s -H "X-Token: secret" http://127.0.0.1:8321/api/status
 
-# 最近 200 条遥测
+# 最近 200 条遥测（返回 {"ok":true,"limit":200,"count":…,"samples":[…]}）
 curl -s "http://127.0.0.1:8321/api/telemetry?limit=200"
 
 # 导出 CSV（与界面导出同源，byte 级一致）
@@ -64,17 +77,23 @@ curl -s "http://127.0.0.1:8321/api/frames?limit=50"
 # 写 PID 参数（Kp / Ki / Kd / SP）
 curl -s -X POST http://127.0.0.1:8321/api/pid \
   -H "Content-Type: application/json" \
-  -d '{"kp":2.0,"ki":0.5,"kd":0.05,"sp":100}'
+  -d '{"kp":2.0,"ki":0.05,"kd":0.1,"sp":60}'
 
 # 只改 SP（紧急停止时也用它把 SP 拉回安全值）
 curl -s -X POST http://127.0.0.1:8321/api/sp \
-  -H "Content-Type: application/json" -d '{"sp":90}'
+  -H "Content-Type: application/json" -d '{"sp":55}'
 ```
 
-未连接时写参数的返回示例：
+未连接时写参数的返回示例（实测）：
 
 ```json
-{"error": "未连接", "hint": "先在界面上连接真机或内置模拟器"}
+{"ok": false, "error": "not_connected", "message": "上位机未连接设备，参数没有下发。请先在串口 / TCP 通道点「连接」"}
+```
+
+参数越界时（实测，`limit` 来自 `config.json` 的 `param_limits`，与界面输入框同源）：
+
+```json
+{"ok": false, "error": "invalid_param", "message": "kp=1e9 超出允许范围 [0, 100]（与上位机输入框同源，可在 config.json 的 param_limits 调整）"}
 ```
 
 ## 4. Python 示例（仅 requests + 标准库）
@@ -87,13 +106,15 @@ import requests
 
 BASE = "http://127.0.0.1:8321"
 HEAD = {"X-Token": ""}          # token 非空时填真实值
+s = requests.Session()
+s.trust_env = False             # 别让 http_proxy 劫走 127.0.0.1
 
-st = requests.get(f"{BASE}/api/status", headers=HEAD, timeout=5).json()
+st = s.get(f"{BASE}/api/status", headers=HEAD, timeout=5).json()
 if not st["connected"]:
     raise SystemExit("未连接：连上真机或模拟器再试")
-print("当前参数", st["params"])
+print("当前参数", st["params"])          # {kp,ki,kd,sp,source,result,age_s}
 
-rows = requests.get(f"{BASE}/api/telemetry?limit=200", headers=HEAD, timeout=5).json()
+rows = s.get(f"{BASE}/api/telemetry?limit=200", headers=HEAD, timeout=5).json()["samples"]
 errs = [r["err"] for r in rows]
 print("|err| 均值", sum(abs(e) for e in errs) / len(errs),
       "σ", statistics.pstdev(errs))
@@ -105,17 +126,18 @@ print("|err| 均值", sum(abs(e) for e in errs) / len(errs),
 import requests
 
 BASE = "http://127.0.0.1:8321"
-body = {"kp": 2.0, "ki": 0.5, "kd": 0.05, "sp": 100}
+body = {"kp": 2.0, "ki": 0.05, "kd": 0.1, "sp": 60}
 r = requests.post(f"{BASE}/api/pid", json=body, timeout=5)
-print(r.status_code, r.json())
-if r.status_code == 504:            # 结果未知：查状态，别重发
+print(r.status_code, r.json())        # 200 时回显四值与 result（0 = 设备接受）
+if r.status_code == 504:              # 结果未知：查状态，别重发
     st = requests.get(f"{BASE}/api/status", timeout=5).json()
     print("实际生效", st["params"])
 ```
 
 完整闭环（读 → 判 → 写 → 观察 → 回退 → Markdown 报告）见
 `tools/ai_tune_demo.py`：`python tools/ai_tune_demo.py --dry-run` 先看判断，
-去掉 `--dry-run` 才会真正下发。
+去掉 `--dry-run` 才会真正下发。退出码：`0` 完成 / `2` 未连接或样本不足 /
+`3` API 与网络异常 / `4` 安全约束或观察期不足。
 
 ## 5. 自动调参安全规范（写死，外部 AI 必须遵守）
 
@@ -123,7 +145,7 @@ if r.status_code == 504:            # 结果未知：查状态，别重发
 建议，是接入前提；演示脚本里逐条真实实现（括号内为脚本常量）。
 
 1. **单次变化幅度上限**：每轮每个参数的变化不超过当前值的 ±50%
-   （`MAX_REL_CHANGE = 0.5`）。比例按绝对值算，`Ke` 为 0 的通道不动。
+   （`MAX_REL_CHANGE = 0.5`）。比例按绝对值算，当前值为 0 的通道不动。
 2. **变更冷却**：同一入口两次写入至少间隔 30 s（`COOLDOWN_S = 30`）。冷却计时
    必须落盘（脚本用 `--state` 文件），否则换个进程就等于没有冷却。
 3. **连续恶化自动回退**：观察期结束若 `|err|` 均值比调参前差 ≥10%
@@ -133,18 +155,20 @@ if r.status_code == 504:            # 结果未知：查状态，别重发
 4. **紧急停止**：`POST /api/sp` 把 SP 恢复到安全值（脚本 `--safe-sp`，缺省为
    调参前的 SP），并在报告里要求人工介入；不要再用 `/api/pid` 继续试探。
 5. **观察期不足不下结论**：至少 10 个采样、且不短于 10 s（脚本
-   `MIN_OBSERVE_S` / `MIN_OBSERVE_ROWS`）；否则只报告"证据不足"。
+   `MIN_OBSERVE_S` / `MIN_OBSERVE_ROWS`）；否则返回退出码 `4` 并不写结论。
    真机上建议 ≥60 s，覆盖一个完整的对象响应周期。
 
-另外两条硬约束（写进 API 设计而不是写进协议）：
+另外三条硬约束（写进 API 设计而不是写进协议）：
 
-- **不提供原始帧写入端点**：越界参数（如 `Kp=1e9`）必须在服务端被 `protocol`
-  层校验拦掉，API 是第二入口，不是后门。
+- **不提供原始帧写入端点**：参数必须逐个过有限性与量程校验（`runtime.param_limits`
+  与界面同源，再跑一次 `pack_pid_set` 守 float32），API 是第二入口，不是后门。
 - **写入必须等 ACK**：`200` 才是生效；`504` 只代表"不知道"，要查询而不是重发。
+- **单写入口互斥**：API 与界面共用一条下发路径（`_write_lock` 串行化），外部脚本不要
+  与人工操作同时写。
 
 ## 6. 数据契约
 
-遥测 JSON：
+遥测 JSON（`samples` 数组的每一项）：
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
@@ -157,26 +181,36 @@ if r.status_code == 504:            # 结果未知：查状态，别重发
 - `t_ms` 是 32 位计数器：约 49.7 天回绕一次，回绕时数值会突然变小。做窗口计算
   时按"相邻差值"判断，不要假设单调递增；设备重启也会出现负跳变（与回绕不同，
   伴随 `uptime_s` 归零）。
-- `limit` 超过 5000 会被截到 5000；返回条数可能少于请求值（启动初期缓冲区未满）。
+- `limit` 超过 5000 会被截到 5000；返回条数可能少于请求值（启动初期缓冲区未满），
+  以 `count` 为准。
+- `/api/status.params` 的 `source` 说明参数来源：`ack`（最近一次 PID_ACK 回显，
+  最可信）/ `ui`（界面输入框缓存，尚未下发过）。`age_s` 是距最近一次 ACK 的秒数。
 - `/api/telemetry/csv` 与界面导出同源，字段顺序与 BOM 完全一致；不要自己拼 CSV，
   否则列顺序一变就对不上。
 
 ## 7. 已知限制
 
 - **没有有效数据的情形**：未连接、刚连接（缓冲区不足 20 点）、链路大量丢帧时，
-  遥测可能为空或稀疏；此时任何调参结论都不成立，先看 `/api/status.quality`。
+  遥测可能为空或稀疏；此时任何调参结论都不成立，先看 `/api/status.link.quality`。
 - **模拟器 ≠ 真机**：内置模拟器已闭环，但对象模型仍是简化体（缺执行器动态、
-  参数漂移、扰动、传感器动态、采样抖动），模拟器上的整定结果不能直接搬到真机。
+  参数漂移、扰动、传感器动态、采样抖动），且**积分项有上限**（`INTEGRAL_LIMIT = 50`，
+  即 Ki×积分最多贡献 50 个输出单位）。于是"Ki 从 0.02 升到 0.025"这类小步长在
+  积分已饱和时**测不出改善**——2026-11-08 实跑就是这样：前后 `|err|` 差异 0.2%，
+  报告给的是"变化未超出 ±10% 阈值"而不是"改善"。这既是模拟器的特性，也是本演示
+  "只升一档 25%、幅度 ≤ ±50%"的固有保守性；模拟器上的整定结果不能直接搬到真机。
 - **单写入口**：API 与界面共用同一条下发路径，所以界面正在做的事会互斥；
   两边同时写以设备 ACK 回显为最终事实。
-- **只有本机**：绑定 `127.0.0.1`，不做鉴权体系（token 只是防本机其它程序误调），
+- **只有本机**：绑定 `127.0.0.1`，token 只是防本机其它程序误调，不是鉴权体系；
   不要暴露到局域网或公网。
-- **`/api/step` 是二期**：未实现时按 `404`/`501` 处理，调参脚本不依赖它。
+- **`/api/step` 是二期**：恒 `501`，调参脚本不依赖它。
+- **回滚验证方式**：剧本里的"变差自动回滚"在 2026-11-08 用**工况突变注入**
+  （运行期改对象 `ambient`，`|err|` 12.48 → 15.05，+20.5%）在真实 API 路径上验过，
+  不是靠 `Ki` 自身把系统调坏；`Ki` 小步长在模拟器上很难触发真恶化。
 
 ## 8. 快速开始
 
 ```powershell
-# 1) 起上位机，连上真机或内置模拟器（界面连接状态区出现 "API :8321"）
+# 1) 起上位机，连上真机或内置模拟器（顶栏出现 "API :8321"）
 # 2) 只读体检
 curl -s http://127.0.0.1:8321/api/status
 
@@ -186,5 +220,116 @@ python tools/ai_tune_demo.py --dry-run
 # 4) 真跑一轮（读 → 判 → 写 → 观察 60 s → 报告）
 python tools/ai_tune_demo.py
 
-# 5) 报告在 docs/ai_tune/ 下，Markdown 可直接归档
+# 5) 报告在 docs/ai_tune/tune-<时间戳>.md，Markdown 可直接归档
 ```
+
+## 9. 安全模型（威胁模型 / 信任边界 / token 局限 / 写入互斥）
+
+> 本节是卡53「AI 通道安全验收」的结论落档。下面每一条都被
+> `pc/tests/test_api_security.py`（七组 74 例，随全量回归常驻）钉住，写的是**实测行为**，
+> 不是设计意图。改 API 行为时这七组必须一起改绿；新增端点先回答"它属于哪条信任边界"。
+
+### 9.1 威胁模型：防谁、不防谁
+
+| 对手 | 能否打到端点 | 现存防线 | 结论 |
+| --- | --- | --- | --- |
+| 本机同一用户下的任意进程（自动调参脚本、别的 AI 工具、误发的循环） | 能。`127.0.0.1` 不区分进程 | 只有 token（可选，默认空）；写端点还有量程 / 有限性 / float32 三道校验 | **视为已授权**。token 防误调，不防恶意——同用户读得到 `config.json` |
+| 本机其他用户 / 低权限沙箱程序 | 能。Windows 回环端口对本机所有用户开放 | token（若配置） | token 是唯一门槛，且明文、无 TLS、无过期；多人共用一台机器时必须设 token |
+| 本机浏览器里的任意网页（跨站请求） | **不能（卡53 已收口）** | POST 必须 `application/json`；`text/plain` / 表单这类"简单请求"直接 400；响应不带任何 CORS 头，浏览器预检必然失败 | 收口前：任意网页可用 `text/plain` 体无预检 POST `/api/pid` 真下发 |
+| 局域网 / 公网主机 | 不能 | 绑定硬编码 `127.0.0.1`（构造期非回环直接 `ValueError`）；配置里没有 host 键；实测从本机非回环网卡 IP 连接被拒 | 红线，不可配置 |
+
+明确**不做**的（记为加固项，不是缺陷）：
+
+- 不做速率限制 / 连接数上限。`ThreadingHTTPServer` 每请求一线程；被本机进程打满属本机资源问题，
+  加限流会先伤正常调参脚本的突发请求。
+- 不做 Origin / Referer 校验。非浏览器客户端可以随便伪造，当不了防线；真正的防线是
+  "Content-Type 只认 JSON + 不带 CORS 头"。
+- 不做 token 过期 / 轮换 / 每客户端 token。单用户桌面工具，收益低于复杂度；换 token =
+  改配置重启服务。
+- 不做 TLS。回环内传输，证书与握手成本没有对应收益。
+- 不提供原始帧写端点。参数只能逐个过量程校验，API 是第二入口，不是后门。
+
+### 9.2 端点信任边界
+
+| 端点 | 属于哪条边界 | 必须过的关卡 | 明确不能做 |
+| --- | --- | --- | --- |
+| `GET /api/status`、`/api/telemetry`、`/api/frames`、`/api/telemetry/csv`、`/api/model` | 只读 | token（若配）→ `limit` 解析（≤5000 / ≤100）→ 读线程安全快照 | 不写参数、不触发辨识 / 阶跃 / 连接动作；HTTP 线程不碰 Qt 对象 |
+| `POST /api/pid` | 写（与界面同一条下发路径） | token → Content-Type → 64 KiB → JSON 对象 → 四字段齐全 → 每项必须是数字且有限（拒 bool / 字符串 / NaN / Inf / 超 float 范围的大整数）→ 量程（`config.param_limits`，与输入框同源）→ `pack_pid_set` 的 float32 范围 → 主线程下发 → 等 `PID_ACK` | 不能跳过任何一道；不能乐观返回"已提交"；设备拒绝必须回 400 |
+| `POST /api/sp` | 写 | 同上（单字段）；确认靠遥测回显（`SP_SET` 无独立 ACK） | 没有回显就只能是 504，不能假报 200 |
+| `POST /api/step` | 二期 | token → 直接 `501` | 当前不做任何动作 |
+| 未知路径 / 方法不对 | 路由 | `404 not_found` / `405 method_not_allowed` | 不泄露路由表以外的东西 |
+| 非 `/api` 前缀 | 无鉴权 | 直接 `404` | 没有数据面，也没有可用路由 |
+
+`500` 的边界：异常一律不外泄。响应体是**固定文案**（`INTERNAL_ERROR_BODY`），异常类名、异常文本、
+绝对路径、栈帧只进上位机日志（logger `serialpid.api`）。两个不同的异常给的是同一段文字，
+不能用错误文本反推实现。运行时若把 NaN 混进响应，序列化失败也回落成同一段 500，不会无声断连。
+
+### 9.3 token 的保护范围与局限
+
+**覆盖**：所有 path 以 `/api` 开头的请求（读 + 写）。`401` 在**读取请求体之前**返回，
+所以带大 body 的未授权请求不会先把数据读进内存。
+
+**位置**：只认 `X-Token` 请求头。query 里的 `?token=` 不认——它会进日志、进 shell 历史、
+被别人从 URL 里抄走。
+
+**比较**：`hmac.compare_digest`，恒时；长度不同也不提前返回（用例同时钉住"不许退回 `==`"）。
+
+**局限（逐条写清，别当成缺陷）**：
+
+1. **静态明文**：token 存在 `config.json`，没有过期、没有轮换。泄露即永久授权，
+   唯一的补救是改配置并重启服务。
+2. **空 token = 全放行**（默认）。这不是漏洞，是已定义语义：`/api/status` 的
+   `api.token_required` 会如实报 `false`，调用方必须先看这一位再决定敢不敢写。
+3. **配错会静默降级成"无鉴权"**：`http_api.token` 不是字符串或超过 128 字符时，
+   `load_config` 会把 token **置空**并给一条 warning——等于把鉴权关掉。启动后请
+   `GET /api/status` 核对 `token_required` 是否符合预期（卡53 归为语义类风险，
+   记在 `docs/BUGS.md` B-16）。
+4. **不防同用户进程**：本机同用户的任何程序都能读 `config.json` 拿到 token，
+   所以 token 的价值是"防手滑/防误连"，不是身份认证体系。
+5. **不区分调用方**：拿到 token 的任意进程权限完全相同，服务端没有 per-client 身份、
+   没有审计日志（只有 `logger.debug` 的请求行）。
+
+### 9.4 并发与互斥语义（API 写入 / 自动调参 / 人工操作）
+
+1. **单服务端串行化**：`ApiBridge._write_lock` 让所有写请求排队。50 路并发实测每笔都拿到
+   明确响应（各自的 200，或自己那笔的超时 504），服务端不丢请求、不串账。
+2. **每笔都有明确结果**：200（设备 ACK 回显）/ 400（设备拒绝或参数非法）/ 409（未连接）/
+   504（等不到 ACK——**结果未知**，去查 `/api/status`，不要重发）。没有"已提交"这种含糊态。
+3. **人机并发不串账**：API 的请求只被"回显等于它自己下发那组值"的 `PID_ACK` 结账。
+   人工点「下发 PID 参数」产生的 ACK 会写进 `/api/status.params`，但**不会**让在等的 API
+   请求提前返回 200——否则 API 会拿到别人的回显当自己的结果。
+4. **后写生效**：API 与人工交错时两笔都会真实下发、都记账；设备侧以最后到达的帧为准，
+   `/api/status.params` 显示最后一条 ACK（`source` 为 `ack`）。任何一方都不许"以为自己赢了"。
+5. **自动调参与 API 写入没有服务端互斥**：服务端**无法**识别调用方是不是自动调参，
+   因此不会返回 `409 Conflict`。互斥必须由使用者保证——同一时刻只跑一个自动调参进程、
+   冷却状态落盘、人与脚本不同时写。§5 的五条是**客户端义务**，不是服务端强制。
+6. **为什么不做 409**：要识别"自动调参运行中"就得引入租约/会话概念，让单用户桌面工具
+   承担多租户服务的复杂度；而租约本身也会被误用（忘记释放 → API 永久 409）。
+   当前选择是把语义写死 + 用例钉住，而不是加一个能被绕过的开关。
+
+### 9.5 请求体与格式边界（卡53 收口清单）
+
+- 64 KiB 上限。真发 10 MB 会拿到**可读的 413**：服务端先有界地排掉超量部分再回包，
+  客户端不会再看到连接重置（WinError 10053）。
+- `Content-Type` 必须 `application/json`（带 `; charset=utf-8` 可以）；**缺头仍放行**
+  （兼容极简客户端）。带头但类型不对 → `400 unsupported_media_type`。
+- 不支持 `chunked`（没有 `Content-Length` → `400`），但也不会把连接挂住。
+- 坏 `Content-Length`（负数 / 非整数）→ `400 bad_request`；只有"真的超限"才是 413。
+- 深嵌套 JSON、400 位大整数 → 都是 `400`（不变量：**调用方输入问题永远不许变成 500**）。
+- 响应头：`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、
+  `Connection: close`；`Server` 头不含解释器版本。
+- 每个响应都 `Connection: close`：HTTP/1.1 也不复用连接，省掉半个连接状态机。
+
+### 9.6 攻击套件
+
+```powershell
+python -m pytest pc/tests/test_api_security.py -q      # 7 组 74 例，约 14 s
+```
+
+- 组名对应上面的七个面：量程注入 / 格式攻击 / Token 边界 / 并发写入 / ACK 超时语义 /
+  绑定边界 / 信息泄露。
+- **不触发真机动作**：服务端组用假 `ApiRuntime`，写入组用 `MainWindow` + 假 `CommWorker`，
+  没有任何真实串口；`/api/step` 恒 501，不会被这套用例意外调用。
+- 每个"被拒绝"的断言同时验 `runtime.writes == []`——只看状态码会漏掉
+  "回 400 但其实已经下发"这类最难查的缺陷。
+

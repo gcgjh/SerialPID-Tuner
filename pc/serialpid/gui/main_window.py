@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 from PySide6.QtWidgets import (
@@ -41,7 +42,7 @@ from ..comm import (
     reconnect_delay,
 )
 from ..comm_qt import CommWorker
-from ..config import load_config, save_config
+from ..config import DEFAULT_HTTP_API, load_config, save_config
 from ..frame_log import ParseErrorLogger, UnknownFrameLogger
 from ..messages import (
     EMPTY_PORT_TEXT,
@@ -70,6 +71,7 @@ from ..protocol import (
 )
 from .frame_log_dialog import FrameLogDialog
 from .fault_panel import FaultPanel
+from .api_bridge import ApiBridge
 from .link_settings import LinkSettingsDialog
 from .link_status import LinkStatusWidget
 from .log_panel import LogPanel
@@ -352,6 +354,16 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001 - 配置坏了也要能打开界面
             _cfg = {}
         self._comm_settings = comm_settings(_cfg if isinstance(_cfg, dict) else {})
+        # card46：HTTP API 的写入量程与界面输入框同源（config.param_limits），
+        # 在启动时固化一份，供请求线程读取（不跨线程去碰 QDoubleSpinBox）。
+        self._param_limits = dict(
+            (_cfg.get("param_limits") if isinstance(_cfg, dict) else None)
+            or {}
+        )
+        self._http_api = dict(
+            (_cfg.get("http_api") if isinstance(_cfg, dict) else None)
+            or DEFAULT_HTTP_API
+        )
         # 心跳默认关闭（card32）：现场先确认"不开也能连"，再按需打开。
         # 参数可在「工具 → 链路设置…」里改，改完立即作用在当前连接上。
         self._comm_degradation = dict(self._comm_settings["sim_degradation"])
@@ -400,6 +412,14 @@ class MainWindow(QMainWindow):
         )
         self._log = LogPanel(self._buffer)
 
+        # ---- 内嵌 HTTP API（card46）----
+        # 构造必须在 GUI 线程（内含主线程投递用的 QTimer）；默认不启动，
+        # 等界面装配完再按 config.json 的 http_api 段拉起。
+        self._api = ApiBridge(self)
+        self._api_port = 0
+        # 最近一次 PONG 的固件版本（/api/status 用；PONG 每秒一次，没必要进日志）
+        self._fw_ver: int | None = None
+
         # 端口扫描结果（三态：ok / empty / error）与仿真引擎句柄（card25）
         self._port_scan: PortScanResult | None = None
         self._sim_engine = None
@@ -440,6 +460,7 @@ class MainWindow(QMainWindow):
         self._restore_ui_state()
         self._run_startup_checks()
         self._refresh_ports()
+        self._start_api_from_config()
 
         self._log.log("就绪：选择 TCP / 串口 / 内置模拟器后点击连接")
         if self._wants_onboarding:
@@ -476,6 +497,16 @@ class MainWindow(QMainWindow):
         replay_action.triggered.connect(self._replay_from_file)
         tools_menu.addAction(replay_action)
         self._replay_action = replay_action
+
+        # card46：本机 HTTP API 的开关。默认开（用户要的就是"跑着的时候外部能读写"），
+        # 关掉后端口立即释放；状态在 config.json 的 http_api.enabled 里记住。
+        self._api_action = QAction("关闭本地 API", self)
+        self._api_action.setToolTip(
+            "内嵌 HTTP API 只绑定 127.0.0.1，供外部 AI / 脚本读遥测、写 PID 与 SP。\n"
+            "关掉后端口立即释放，重新打开会按 config.json 的端口再启动。"
+        )
+        self._api_action.triggered.connect(self._toggle_api)
+        tools_menu.addAction(self._api_action)
 
         shortcut = QShortcut(
             QKeySequence(QKeySequence.StandardKey.HelpContents), self
@@ -542,6 +573,11 @@ class MainWindow(QMainWindow):
         # 谁连上、多少条、什么速率，一眼能看到，不用盯着状态栏。
         self._rate_label = QLabel("采样 0 条")
         self._rate_label.setStyleSheet("color: #888;")
+        # card46：API 端口小字（启用时显示 "API :8321"）。
+        # 不启用 / 启动失败时隐藏，避免在顶部常驻一个"看着像能用"的假指示。
+        self._api_label = QLabel("")
+        self._api_label.setStyleSheet("color: #888;")
+        self._api_label.hide()
         # 自动重连（card28）：默认关闭。静默重连会把"设备已经掉线"伪装成
         # "一直连不上"，调试时必须先看见掉线；演示 / 长时间记录时才值得开。
         self._auto_reconnect = QCheckBox("断线重连")
@@ -563,12 +599,88 @@ class MainWindow(QMainWindow):
         bar.addWidget(self._connect_btn)
         bar.addWidget(self._auto_reconnect)
         bar.addStretch(1)
+        bar.addWidget(self._api_label)
         bar.addWidget(self._rate_label)
         bar.addWidget(self._state_label)
 
         self._topbar = QWidget()
         self._topbar.setLayout(bar)
         self._refresh_ports()
+
+    # ---- 内嵌 HTTP API（card46） -------------------------------------------
+
+    def _start_api_from_config(self) -> None:
+        """按 config.json 的 ``http_api`` 段拉起 API；测试可用 ``SERIALPID_NO_API`` 关闭。"""
+        if os.environ.get("SERIALPID_NO_API") == "1":
+            # 全量测试会构造几十个 MainWindow；每个都绑 8321 会互相顺延、
+            # 还会在用例结束后留下监听线程。API 自己的用例显式调用 start()。
+            return
+        settings = self._http_api if isinstance(self._http_api, dict) else {}
+        if not bool(settings.get("enabled", True)):
+            self._api_action.setText("开启本地 API")
+            return
+        port = int(settings.get("port", DEFAULT_HTTP_API["port"]))
+        token = str(settings.get("token") or "")
+        if self._start_api(port, token):
+            self._log.log(
+                f"本地 API 已启动：http://127.0.0.1:{self._api_port}/api/status"
+                "（只绑回环；外部脚本可在 PID 运行时读写）"
+            )
+
+    def _start_api(self, port: int, token: str) -> bool:
+        """启动 API 并刷新顶部小字；失败只落日志，不影响界面主流程。"""
+        try:
+            actual = self._api.start(port, token)
+        except Exception as exc:  # noqa: BLE001 - 端口占用 / 权限问题不能拖垮启动
+            self._api_port = 0
+            self._api_label.hide()
+            self._api_action.setText("开启本地 API")
+            self._log.log(f"本地 API 启动失败：{exc}")
+            return False
+        self._api_port = int(actual)
+        note = self._api.port_note
+        if note:
+            self._log.log(f"本地 API：{note}")
+        self._api_label.setText(f"API :{actual}")
+        self._api_label.setToolTip(
+            f"http://127.0.0.1:{actual}/api/status\n"
+            "只绑 127.0.0.1；token 非空时需带 X-Token 头。"
+            "「工具 → 关闭本地 API」可随时停掉"
+        )
+        self._api_label.show()
+        self._api_action.setText("关闭本地 API")
+        return True
+
+    def _toggle_api(self) -> None:
+        """「工具 → 关闭/开启本地 API」：立即生效并写回配置。"""
+        if self._api.running:
+            self._api.stop()
+            self._api_port = 0
+            self._api_label.hide()
+            self._api_action.setText("开启本地 API")
+            self._log.log("本地 API 已关闭，端口已释放")
+            self._persist_api_enabled(False)
+            return
+        settings = self._http_api if isinstance(self._http_api, dict) else {}
+        port = int(settings.get("port", DEFAULT_HTTP_API["port"]))
+        token = str(settings.get("token") or "")
+        if self._start_api(port, token):
+            self._log.log(f"本地 API 已启动：http://127.0.0.1:{self._api_port}/api/status")
+            self._persist_api_enabled(True)
+
+    def _persist_api_enabled(self, enabled: bool) -> None:
+        try:
+            cfg, _warning = load_config()
+            if not isinstance(cfg, dict):
+                return
+            section = cfg.get("http_api")
+            if not isinstance(section, dict):
+                section = dict(DEFAULT_HTTP_API)
+            section["enabled"] = bool(enabled)
+            cfg["http_api"] = section
+            save_config(cfg)
+        except Exception as exc:  # noqa: BLE001 - 存不下就算了，本次开关已生效
+            self._log.log(f"API 开关写入 config.json 失败：{exc}（本次设置已生效）")
 
     def _build_layout(self) -> None:
         # ---- 左栏：控件竖排，整体交给滚动区托管 ----
@@ -946,6 +1058,7 @@ class MainWindow(QMainWindow):
             self._user_disconnected = False
             self._last_pong_status = None
             self._pong_logged = False
+            self._fw_ver = None
             # 新会话：解码层坏帧提示重新开始计数（上一场的数字不该继续吓人）
             self._wire_bad_logged = 0
             self._wire_bad_log_at = 0.0
@@ -1483,9 +1596,13 @@ class MainWindow(QMainWindow):
         elif pkt_type == PacketType.PID_ACK:
             kp, ki, kd, sp, result = unpack_pid_ack(payload)
             self._param.show_ack(kp, ki, kd, sp, result)
+            # card46：把 ACK 归账给 HTTP API 的等待者——同一条 ACK 既更新界面，
+            # 也让 POST /api/pid 拿到 200/400 的结果，不存在第二条下发路径。
+            self._api.note_pid_ack(kp, ki, kd, sp, result)
             self._log.log(f"PID_ACK result={result} Kp={kp:.3f} Ki={ki:.3f} Kd={kd:.3f} SP={sp:.2f}")
         elif pkt_type == PacketType.PONG:
             fw_ver, status = unpack_pong(payload)
+            self._fw_ver = int(fw_ver)
             # 心跳每秒一次，PONG 就不能每秒刷一行日志：只记"第一次通"和
             # "状态变了"两次，往返时延看状态栏的 RTT 数值（card28）。
             first = not self._pong_logged
@@ -1576,5 +1693,7 @@ class MainWindow(QMainWindow):
         # 关窗口时把两个定时器停掉：心跳统计和自动重连都不该在退出流程里再触发
         self._stats_timer.stop()
         self._reconnect_timer.stop()
+        # card46：API 服务线程必须随窗口一起收口，别在退出时还挂着监听端口
+        self._api.stop()
         self._worker.close()
         super().closeEvent(event)

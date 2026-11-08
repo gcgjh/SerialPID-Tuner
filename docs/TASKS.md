@@ -131,10 +131,11 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-07 | 卡38 小时级压测工具与判定口径 | ✅ | `tools/soak_test.py`（CSV 采样 + 四类判定 + 预热窗口 + 异常不中断）；18 项新用例；全量 566 passed / 6 skipped / 52 subtests |
 | 2026-11-07 | 卡38 4 h / 8 h 真实挂机记录 | ⏳ | 4 h 档 19:34 启动、8 h 档接续（`scripts/soak_night.ps1`）；CSV 落 `docs/soak/`，口径见 `docs/SOAK_TEST.md` |
 | 2026-11-07 | 卡44 缺陷清单复核与补登 | ✅ | `docs/BUGS.md`：逐条三态复核（引证按现文件行号校正）、补登 B-09/B-10（待确认）与 B-11（可复现缺口）、B-12（测试时序断言已修）；开放 B 9 条 / P 5 条 / 已修复 13 条；`FEATURES.md` 交叉核对无矛盾；自洽用例 5 passed、全量 567 passed |
-| 2026-11-08 | 卡47 AI 自动调参演示 + 外部接入规范 | ✅（联调待卡46） | `tools/ai_tune_demo.py` 闭环脚本（±50% / 30 s 冷却 / 恶化回滚 / 急停 / 观察期下限全部真实生效）；`docs/AI_API.md` 端点与错误码、curl+Python 示例、数据契约；`pc/tests/test_ai_tune_demo.py` 10 passed（桩服务上实证回滚与急停）。真机/内置模拟器联调等卡46 的 HTTP 端点落盘 |
+| 2026-11-08 | 卡47 AI 自动调参演示 + 外部接入规范 | ✅ | `tools/ai_tune_demo.py` 闭环脚本（±50% / 30 s 冷却 / 恶化回滚 / 急停 / 观察期下限全部真实生效）；`docs/AI_API.md` 按 `api/server.py` 实现复核的端点与错误码、curl+Python 示例、数据契约；`pc/tests/test_ai_tune_demo.py` 11 passed。已在内置模拟器 + 真实 API（8321）跑通：`docs/ai_tune/tune-20261108-011004.md` 判噪声带、`tune-20261108-011424.md` 工况突变下自动回滚真实生效（`/api/status` 复核参数已回滚） |
 | 2026-11-08 | 卡41 目标板盘点与路线收敛 | ✅ | `docs/bringup.md` §0 盘点表 / 判定证据 / 路线决定；`tools/probe_serial_identity.py` 自动探针；H750 的 USART1 两处修复（SIM 16,948 B / 0 警告，未回烧） |
 | 2026-11-08 | 卡45 ESP32 移植与真机首联 | ✅（MCU 测试暂停） | `mcu/esp32/` 9 文件入库；首联 1–5 PASS（PONG / ACK / 50 ms / NVS）；3b 记 `Kp=1e9` 缺口；闭环 16+ 分钟 1/1600 |
 | 2026-11-08 | 卡50 版本收口 v0.2.2 | ✅ | 版本三处对齐；CHANGELOG 补 ESP32/H750/长稳/AI 进行中/Known Issues；新增 `PROJECT_STATUS.md`；全量 593 passed / 6 skipped；不发布、不推 tag、不出包 |
+| 2026-11-08 | 卡51 系统辨识（FOPDT / SOPDT） | ✅ | 新包 `pc/serialpid/ident/`（纯 numpy、不引 scipy）；`python -m serialpid.ident` 导出 JSON/MD/残差 CSV；五组仿真真值 τ_eff 偏差 ≤2.3%（无噪声 ≤1.3%）、增益 ≤0.2%；真机 456 闭环无阶跃 → `not_identifiable`，878 s 段 → 实验性 K=0.193 / τ_eff=186 s；`test_ident.py` 21 passed；全量 749 passed / 6 skipped |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`
 > 三模块；打包由 `scripts/build.bat` / `build.sh` 的 PyInstaller 命令行参数完成

@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import math
 import os
 import tempfile
@@ -301,6 +302,43 @@ def export_telemetry(
     返回写入的数据行数（不含表头）。
     """
     return export_csv(telemetry_rows(samples), path, **kwargs)
+
+
+def render_telemetry_csv(samples: Iterable[Any], **kwargs: Any) -> bytes:
+    """遥测样本 -> CSV 字节（card46 的 ``GET /api/telemetry/csv`` 用）。
+
+    与 :func:`export_telemetry` **同源同格式**：同样的 ``telemetry_rows``、
+    同样的 ``_row`` 格式化、同样的 UTF-8 BOM 与 CRLF，只是一个落盘、
+    一个直接交给 HTTP 响应。别再在这里另写一套格式化——两套实现一定会
+    各自演化，最后"界面导出的和 API 拿到的"字节不一致。
+
+    返回 bytes（已含 UTF-8 BOM），可直接作为 ``text/csv`` 响应体。
+    """
+    options = {
+        "fields": DEFAULT_FIELDS,
+        "metadata": None,
+        "comment_meta": False,
+        "derive_elapsed": False,
+        "encoding": "utf-8-sig",
+        "delimiter": ",",
+        "float_fmt": "{:.6f}",
+    }
+    options.update(kwargs)
+    columns = _resolve_fields(options["fields"], options["derive_elapsed"])
+    clock = _ElapsedClock()
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, delimiter=options["delimiter"])
+    for line in _metadata_lines(options["metadata"] if options["comment_meta"] else None):
+        buffer.write(line + "\n")
+    writer.writerow(columns)
+    for index, sample in enumerate(telemetry_rows(samples)):
+        try:
+            writer.writerow(
+                _row(sample, columns, options["derive_elapsed"], clock, options["float_fmt"])
+            )
+        except CsvExportError as exc:  # pragma: no cover - _row 已校验，防御性分支
+            raise CsvExportError(f"第 {index + 1} 条样本导出失败：{exc}") from exc
+    return buffer.getvalue().encode(options["encoding"])
 
 
 # ---------------------------------------------------------------------------

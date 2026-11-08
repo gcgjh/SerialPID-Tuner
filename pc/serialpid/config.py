@@ -38,6 +38,8 @@ _DOC_LINES = [
     "ui.onboarding_done：首次运行引导是否已看过（布尔），点过跳过也算看过。",
     "注意：放宽范围不会关闭下发前的数值有限性校验（NaN / inf / 超出 float32 仍会被拒绝）。",
     "示例：把 Kp 上限放宽到 500 -> \"kp\": {\"min\": 0, \"max\": 500, \"step\": 0.001, \"default\": 2.0}",
+    "http_api：本机 HTTP API（只绑 127.0.0.1）。enabled 开/关；port 默认 8321，"
+    "被占用会自动顺延；token 非空时 /api/* 必须带 X-Token 头。",
 ]
 
 #: 界面记忆项（card16）：只认这几个键，范围合法性由界面侧夹取
@@ -63,12 +65,22 @@ DEFAULT_PARAM_LIMITS: Dict[str, Dict[str, float]] = {
     "sp": {"min": -1000.0, "max": 1000.0, "step": 0.01, "default": 25.0},
 }
 
+#: 内嵌 HTTP API（card46）：只绑 127.0.0.1，供外部 AI / 脚本读写。
+#: ``enabled`` 默认开（用户要的就是"PID 跑着的时候外部能连"）；
+#: ``token`` 为空表示不校验，非空时所有 /api/* 必须带 X-Token 头。
+DEFAULT_HTTP_API: Dict[str, object] = {
+    "enabled": True,
+    "port": 8321,
+    "token": "",
+}
+
 DEFAULT_CONFIG: Dict = {
     "schema": SCHEMA_NAME,
     "version": CONFIG_VERSION,
     "_说明": _DOC_LINES,
     "param_limits": DEFAULT_PARAM_LIMITS,
     "plot_units": DEFAULT_PLOT_UNITS,
+    "http_api": DEFAULT_HTTP_API,
     "ui": {},
 }
 
@@ -84,6 +96,23 @@ def default_config_path() -> str:
         xdg = os.environ.get("XDG_CONFIG_HOME")
         base = xdg or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "SerialPID-Tuner", "config.json")
+
+
+def user_data_dir() -> str:
+    """与 ``config.json`` 同级的用户数据目录（漂移记录、报告索引都放这里）。"""
+    return os.path.dirname(default_config_path())
+
+
+def model_drift_path() -> str:
+    """模型漂移 JSONL 的默认路径；``SERIALPID_MODEL_DRIFT`` 可覆盖。
+
+    定时辨识器（``tools/model_tracker.py``）写、GUI 的 ``GET /api/model``
+    读，两边必须解析同一个文件，所以路径只在这里定义一次。
+    """
+    env = os.environ.get("SERIALPID_MODEL_DRIFT")
+    if env:
+        return env
+    return os.path.join(user_data_dir(), "model_drift.jsonl")
 
 
 def _coerce_limits(key: str, raw: object) -> Tuple[Optional[Dict[str, float]], Optional[str]]:
@@ -158,6 +187,44 @@ def _coerce_ui(raw: object) -> Tuple[Optional[Dict[str, object]], Optional[str]]
     return ui, ("ui 有非法值，已忽略该项" if bad else None)
 
 
+def _coerce_http_api(raw: object) -> Tuple[Optional[Dict[str, object]], Optional[str]]:
+    """校验 ``http_api`` 段：enabled 只认布尔、port 取 1..65535、token 取短字符串。
+
+    非法项逐项回默认并给告警——API 段坏了不该让程序起不来，但也不能
+    悄悄拿一个错的端口去 bind（用户会以为服务没开）。
+    """
+    if not isinstance(raw, dict):
+        return None, "http_api 不是对象，已用默认值（enabled=true, port=8321）"
+    section: Dict[str, object] = dict(DEFAULT_HTTP_API)
+    bad: Optional[str] = None
+
+    if "enabled" in raw:
+        if isinstance(raw["enabled"], bool):
+            section["enabled"] = raw["enabled"]
+        else:
+            bad = "http_api.enabled 不是布尔值，已用默认 true"
+
+    if "port" in raw:
+        value = raw["port"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            bad = "http_api.port 不是整数，已用默认 8321"
+        else:
+            port = int(value)
+            if 1 <= port <= 65535:
+                section["port"] = port
+            else:
+                bad = f"http_api.port={value} 超出 1..65535，已用默认 8321"
+
+    if "token" in raw:
+        value = raw["token"]
+        if isinstance(value, str) and len(value.strip()) <= 128:
+            section["token"] = value.strip()
+        else:
+            bad = "http_api.token 必须是不超过 128 字符的字符串，已置空（不校验 token）"
+
+    return section, bad
+
+
 def load_config(path: Optional[str] = None, *, strict: bool = False) -> Tuple[Dict, Optional[str]]:
     """读取应用配置。
 
@@ -214,6 +281,14 @@ def load_config(path: Optional[str] = None, *, strict: bool = False) -> Tuple[Di
             config["plot_units"] = units
         if reason:
             warnings.append(reason)
+
+    raw_http = payload.get("http_api")
+    if raw_http is not None:
+        http_api, reason_http = _coerce_http_api(raw_http)
+        if http_api is not None:
+            config["http_api"] = http_api
+        if reason_http:
+            warnings.append(reason_http)
 
     raw_ui = payload.get("ui")
     if raw_ui is not None:

@@ -502,12 +502,24 @@ class ParamPanel(QWidget):
     # ---- 下发 ----
 
     def _send_pid(self) -> None:
-        payload = pack_pid_set(self._kp.value(), self._ki.value(), self._kd.value(), self._sp.value())
+        self.send_pid(self._kp.value(), self._ki.value(), self._kd.value(), self._sp.value())
+
+    def _send_sp(self) -> None:
+        self.send_sp(self._sp.value())
+
+    def send_pid(self, kp: float, ki: float, kd: float, sp: float) -> None:
+        """下发一组 PID 参数（界面按钮与 card46 的 HTTP API 共用这一条路径）。
+
+        调用方负责先做量程校验：本方法只保证 ``pack_pid_set`` 的有限性 / float32
+        校验（非法值抛 ``ProtocolError``），不替调用方猜参数该不该被接受。
+        """
+        payload = pack_pid_set(kp, ki, kd, sp)
         self._worker.send(PacketType.PID_SET, payload)
         self._mark_sent("PID 参数")
 
-    def _send_sp(self) -> None:
-        self._worker.send(PacketType.SP_SET, pack_sp_set(self._sp.value()))
+    def send_sp(self, sp: float) -> None:
+        """只下发设定值（SP_SET 没有独立 ACK，生效靠遥测回显确认）。"""
+        self._worker.send(PacketType.SP_SET, pack_sp_set(sp))
         self._mark_sent("设定值 SP")
 
     def _mark_sent(self, what: str) -> None:
