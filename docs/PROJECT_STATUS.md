@@ -31,8 +31,10 @@ PC 上位机与内置模拟器可用；**ESP32 是当前唯一跑通的真机路
 
 ## 本版明确没做
 
-- **不做 GitHub Release / 不推 tag / 不出分发页**：只本地重打 `dist/SerialPID-Tuner-v0.2.3.exe`，
-  `dist/` 被 `.gitignore` 忽略，产物不入库。
+- **不做 GitHub Release / 不推 tag / 不出分发页**：已只本地重打
+  `dist/SerialPID-Tuner-v0.2.3.exe`（2026-11-08 13:32:32，SHA-256
+  `d8303e19…67b1f`，FileVersion/ProductVersion `0.2.3.0`），旧 v0.2.1 产物已清掉；
+  `dist/` 被 `.gitignore` 忽略，产物不入库，报告见 `docs/releases/v0.2.3.md`。
 - **8 h 档没有重跑**：按用户决策关机中止，B-09 用 2.47 h 中断样本 + 4 h 档 + 30 min 分代三证同向
   判无罪；**不得写成“8 h 通过”**。
 - **AI 接入只在模拟器上跑通**：`tools/ai_tune_demo.py` 已对真实 API（8321）跑完
