@@ -33,7 +33,8 @@ CONFIG_VERSION = 1
 _DOC_LINES = [
     "SerialPID-Tuner 应用配置；修改后重启程序生效。",
     "param_limits：界面参数输入框的上下限 / 步进 / 默认值。",
-    "plot_units：曲线坐标轴单位（sp / pv 过程量、out 输出、time 时间）；空串会回退默认。",
+    "plot_units：曲线坐标轴单位（sp / pv 过程量、out 输出、err 误差、time 时间）；空串会回退默认。",
+    "plot_visibility：四条曲线的显隐记忆（sp / pv / out / err，布尔）；只影响显示，不影响采集与 CSV 导出。",
     "ui：窗口尺寸与左栏宽度记忆（像素整数），关闭时自动写入、启动时读回。",
     "ui.onboarding_done：首次运行引导是否已看过（布尔），点过跳过也算看过。",
     "注意：放宽范围不会关闭下发前的数值有限性校验（NaN / inf / 超出 float32 仍会被拒绝）。",
@@ -55,8 +56,13 @@ DEFAULT_PLOT_UNITS: Dict[str, str] = {
     "sp": "℃",
     "pv": "℃",
     "out": "%",
+    "err": "℃",
     "time": "s",
 }
+
+#: 曲线显隐记忆（B-05a）。只影响绘图，采集/缓冲/CSV 导出始终是全量四列。
+PLOT_VISIBILITY_KEYS = ("sp", "pv", "out", "err")
+DEFAULT_PLOT_VISIBILITY: Dict[str, bool] = {key: True for key in PLOT_VISIBILITY_KEYS}
 
 DEFAULT_PARAM_LIMITS: Dict[str, Dict[str, float]] = {
     "kp": {"min": 0.0, "max": 100.0, "step": 0.001, "default": 2.0},
@@ -80,6 +86,7 @@ DEFAULT_CONFIG: Dict = {
     "_说明": _DOC_LINES,
     "param_limits": DEFAULT_PARAM_LIMITS,
     "plot_units": DEFAULT_PLOT_UNITS,
+    "plot_visibility": dict(DEFAULT_PLOT_VISIBILITY),
     "http_api": DEFAULT_HTTP_API,
     "ui": {},
 }
@@ -152,6 +159,23 @@ def _coerce_units(raw: object) -> Tuple[Optional[Dict[str, str]], Optional[str]]
         else:
             bad = True
     return units, ("plot_units 有非法值，已回退默认单位" if bad else None)
+
+
+def _coerce_visibility(raw: object) -> Tuple[Optional[Dict[str, bool]], Optional[str]]:
+    """校验 plot_visibility：只接受四个已知键的布尔值，未知键忽略。"""
+    if not isinstance(raw, dict):
+        return None, "plot_visibility 不是对象，已用默认（全部显示）"
+    visible = dict(DEFAULT_PLOT_VISIBILITY)
+    bad = False
+    for key in PLOT_VISIBILITY_KEYS:
+        if key not in raw:
+            continue
+        value = raw[key]
+        if isinstance(value, bool):
+            visible[key] = value
+        else:
+            bad = True
+    return visible, ("plot_visibility 有非法值，已忽略该项" if bad else None)
 
 
 def _coerce_ui(raw: object) -> Tuple[Optional[Dict[str, object]], Optional[str]]:
@@ -281,6 +305,14 @@ def load_config(path: Optional[str] = None, *, strict: bool = False) -> Tuple[Di
             config["plot_units"] = units
         if reason:
             warnings.append(reason)
+
+    raw_visibility = payload.get("plot_visibility")
+    if raw_visibility is not None:
+        visibility, reason_vis = _coerce_visibility(raw_visibility)
+        if visibility is not None:
+            config["plot_visibility"] = visibility
+        if reason_vis:
+            warnings.append(reason_vis)
 
     raw_http = payload.get("http_api")
     if raw_http is not None:

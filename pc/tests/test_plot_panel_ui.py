@@ -25,8 +25,9 @@ import pytest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from serialpid.config import DEFAULT_PLOT_UNITS  # noqa: E402
+from serialpid.csv_export import export_telemetry  # noqa: E402
 from serialpid.gui.plot_panel import PlotPanel  # noqa: E402
-from serialpid.model import TelemetrySample  # noqa: E402
+from serialpid.model import TelemetryBuffer, TelemetrySample  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +59,7 @@ def test_empty_state_has_no_fake_ticks_and_hint(qapp):
         panel.render_now()
 
         # 空态：坐标轴隐藏，不给 0–1 的假刻度；横轴固定 0–10s
-        for plot in (panel._pv_plot, panel._out_plot):
+        for plot in (panel._pv_plot, panel._out_plot, panel._err_plot):
             assert not plot.getAxis("left").isVisible(), "空图仍显示纵轴刻度"
             assert not plot.getAxis("bottom").isVisible(), "空图仍显示横轴刻度"
             vr = plot.getViewBox().viewRange()[0]
@@ -84,7 +85,7 @@ def test_first_frame_clears_empty_state(qapp):
         qapp.processEvents()
 
         assert not panel._empty_text.isVisible(), "有数据了提示还在"
-        for plot in (panel._pv_plot, panel._out_plot):
+        for plot in (panel._pv_plot, panel._out_plot, panel._err_plot):
             assert plot.getAxis("left").isVisible()
             assert plot.getAxis("bottom").isVisible()
         assert panel._legend.isVisible(), "有数据时图例应显示"
@@ -186,6 +187,100 @@ def test_manual_zoom_on_out_plot_syncs_pv_plot(qapp):
         assert pv_range == pytest.approx([2.0, 4.0]), f"上图横轴没跟上：{pv_range}"
         out_range = vb_out.viewRange()[0]
         assert out_range == pytest.approx([2.0, 4.0])
+    finally:
+        panel.close()
+
+
+def test_curve_visibility_defaults_and_err_curve(qapp, tmp_path, monkeypatch):
+    """B-05a：四条曲线默认全显示；ERR 是真曲线，数据来自样本 err 字段。"""
+    monkeypatch.setenv("SERIALPID_CONFIG", str(tmp_path / "config.json"))
+    panel = PlotPanel()
+    try:
+        panel.show()
+        panel.append(TelemetrySample(50, 30.0, 25.0, 40.0, 5.0))
+        panel.render_now()
+        qapp.processEvents()
+
+        assert panel.visibility_snapshot() == {"sp": True, "pv": True, "out": True, "err": True}
+        for curve in (panel._sp_curve, panel._pv_curve, panel._out_curve, panel._err_curve):
+            assert curve.isVisible(), "默认应显示全部四条曲线"
+
+        _x, y = panel._err_curve.getData()
+        assert y[0] == pytest.approx(5.0), f"ERR 曲线数据不对：{y}"
+        assert panel._extract(0).shape[1] == 5, "环形队列应是 [t,sp,pv,out,err] 五列"
+    finally:
+        panel.close()
+
+
+def test_curve_visibility_toggle_persists_and_restores(qapp, tmp_path, monkeypatch):
+    """B-05a：取消勾选立即隐藏，并写进 config；下一个面板从配置恢复。"""
+    cfg_path = tmp_path / "config.json"
+    monkeypatch.setenv("SERIALPID_CONFIG", str(cfg_path))
+
+    panel = PlotPanel()
+    try:
+        panel._curve_checks["out"].setChecked(False)
+        panel._curve_checks["err"].setChecked(False)
+        assert panel.visibility_snapshot()["out"] is False
+        assert panel.visibility_snapshot()["err"] is False
+        assert not panel._out_curve.isVisible() and not panel._err_curve.isVisible()
+        saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert saved["plot_visibility"] == {"sp": True, "pv": True, "out": False, "err": False}
+    finally:
+        panel.close()
+
+    restored = PlotPanel()
+    try:
+        assert restored.visibility_snapshot()["out"] is False
+        assert restored.visibility_snapshot()["err"] is False
+        assert not restored._curve_checks["out"].isChecked()
+        assert not restored._curve_checks["err"].isChecked()
+    finally:
+        restored.close()
+
+
+def test_visibility_hides_legend_entry_but_keeps_data(qapp, tmp_path, monkeypatch):
+    """隐藏 SP 时图例条目一起藏；底层数据与导出不受影响。"""
+    monkeypatch.setenv("SERIALPID_CONFIG", str(tmp_path / "config.json"))
+    panel = PlotPanel()
+    try:
+        panel.show()
+        _feed(panel, 20)
+        panel.render_now()
+        qapp.processEvents()
+        panel._curve_checks["sp"].setChecked(False)
+        qapp.processEvents()
+
+        visible_labels = [
+            getattr(label, "text", "")
+            for sample, label in panel._legend.items
+            if sample.isVisible() and label.isVisible()
+        ]
+        assert visible_labels == ["过程量 PV"], f"隐藏 SP 后图例仍有：{visible_labels}"
+        assert panel.point_count == 20, "显隐不应影响已采集数据"
+        assert panel._extract(0).shape[0] == 20
+    finally:
+        panel.close()
+
+
+def test_hidden_curves_still_export_full_data(qapp, tmp_path, monkeypatch):
+    """B-05a 验收：隐藏曲线只影响显示，CSV 仍是含 err 的全量四列数据。"""
+    monkeypatch.setenv("SERIALPID_CONFIG", str(tmp_path / "config.json"))
+    buf = TelemetryBuffer()
+    panel = PlotPanel(buffer=buf)
+    try:
+        panel.append(TelemetrySample(50, 25.0, 20.0, 40.0, 5.0))
+        panel.append(TelemetrySample(100, 30.0, 22.0, 45.0, 8.0))
+        panel._curve_checks["sp"].setChecked(False)
+        panel._curve_checks["out"].setChecked(False)
+
+        out = tmp_path / "telemetry.csv"
+        assert export_telemetry(buf.samples(), str(out)) == 2
+        text = out.read_text(encoding="utf-8-sig")
+        header = text.splitlines()[0]
+        assert header == "t_ms,SP,PV,OUT,err"
+        assert len(text.splitlines()) == 3
+        assert "5.000000" in text and "8.000000" in text
     finally:
         panel.close()
 

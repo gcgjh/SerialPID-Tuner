@@ -70,7 +70,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import DEFAULT_PLOT_UNITS, default_config_path, load_config
+from ..config import (
+    DEFAULT_PLOT_UNITS,
+    DEFAULT_PLOT_VISIBILITY,
+    PLOT_VISIBILITY_KEYS,
+    default_config_path,
+    load_config,
+    save_config,
+)
 from ..model import TelemetryBuffer, TelemetrySample
 from .theme import COLORS
 
@@ -114,6 +121,30 @@ def _resolve_units(overrides: Optional[Dict[str, str]] = None) -> Dict[str, str]
     return units
 
 
+def _resolve_visibility(overrides: Optional[Dict[str, bool]] = None) -> Dict[str, bool]:
+    """取曲线显隐：显式参数 > ``config.json`` 的 ``plot_visibility`` > 默认全显示。
+
+    与 ``_resolve_units`` 同一原则：只读已存在的配置，不在构造面板时写盘。
+    """
+    visible = dict(DEFAULT_PLOT_VISIBILITY)
+    source: object = overrides
+    if source is None:
+        try:
+            path = default_config_path()
+            if os.path.exists(path):
+                cfg, _warning = load_config(path)
+                if isinstance(cfg, dict):
+                    source = cfg.get("plot_visibility")
+        except Exception:  # noqa: BLE001 - 配置坏了也要能画图
+            source = None
+    if isinstance(source, dict):
+        for key in PLOT_VISIBILITY_KEYS:
+            value = source.get(key)
+            if isinstance(value, bool):
+                visible[key] = value
+    return visible
+
+
 class PlotPanel(QWidget):
     DEFAULT_MAX_POINTS = 20000      # 与 model.TelemetryBuffer 默认上限一致
     DEFAULT_WINDOW_SEC = 60.0
@@ -137,6 +168,7 @@ class PlotPanel(QWidget):
         refresh_fps: Optional[int] = None,
         buffer: Optional[TelemetryBuffer] = None,
         units: Optional[Dict[str, str]] = None,
+        visibility: Optional[Dict[str, bool]] = None,
     ) -> None:
         super().__init__(parent)
 
@@ -148,15 +180,17 @@ class PlotPanel(QWidget):
         else:
             self._window = window_seconds  # type: ignore[assignment]
         self._fps = int(refresh_fps or self.DEFAULT_FPS)
-        # 坐标轴单位（card17）：sp/pv/out/time 四项，来自 config.plot_units
+        # 坐标轴单位（card17）：sp/pv/out/err/time 五项，来自 config.plot_units
         self._units = _resolve_units(units)
+        # 四曲线显隐（B-05a）：来自 config.plot_visibility，只影响显示
+        self._visible = _resolve_visibility(visibility)
 
         # 共享模型缓冲（可选）：接线后与主窗口/日志看到同一份有上限数据
         self._buf: Optional[TelemetryBuffer] = buffer
 
-        # 渲染源：numpy 环形队列 [t_sec, sp, pv, out]，长度恒 <= cap，
+        # 渲染源：numpy 环形队列 [t_sec, sp, pv, out, err]，长度恒 <= cap，
         # append/淘汰 O(1)，重画按时间窗切 numpy 切片（无 Python 逐点拷贝）
-        self._ring: np.ndarray = np.empty((self._cap, 4), dtype=np.float64)
+        self._ring: np.ndarray = np.empty((self._cap, 5), dtype=np.float64)
         self._count = 0
         self._head = 0
 
@@ -211,6 +245,14 @@ class PlotPanel(QWidget):
         self._yauto_check = QCheckBox("纵轴自动")
         self._yauto_check.setChecked(True)
 
+        # B-05a：四条曲线各自显隐；勾选状态从 config.plot_visibility 恢复
+        self._curve_checks: Dict[str, QCheckBox] = {}
+        for key, label in (("sp", "SP"), ("pv", "PV"), ("out", "OUT"), ("err", "ERR")):
+            box = QCheckBox(label)
+            box.setToolTip(f"显示 / 隐藏 {label} 曲线（只影响绘图，导出仍为全量数据）")
+            box.setChecked(self._visible.get(key, True))
+            self._curve_checks[key] = box
+
         self._follow_btn = QPushButton("跟随最新")
         self._fit_btn = QPushButton("适应全部")
 
@@ -228,6 +270,8 @@ class PlotPanel(QWidget):
         bar.addWidget(QLabel("时间窗"))
         bar.addWidget(self._window_box)
         bar.addWidget(self._yauto_check)
+        for key in ("sp", "pv", "out", "err"):
+            bar.addWidget(self._curve_checks[key])
         bar.addWidget(self._follow_btn)
         bar.addWidget(self._fit_btn)
         bar.addWidget(self._mode_label)
@@ -270,8 +314,15 @@ class PlotPanel(QWidget):
         self._out_plot.setLabel("left", "输出", units=self._units["out"])
         self._out_curve = self._out_plot.plot(pen=pg.mkPen("#e67e22", width=2), name="OUT")
 
+        self._err_plot = pg.PlotWidget(title="误差 ERR")
+        self._err_plot.showGrid(x=True, y=True, alpha=0.3)
+        self._err_plot.setLabel("bottom", "时间", units=self._units["time"])
+        self._err_plot.setLabel("left", "误差", units=self._units["err"])
+        self._err_curve = self._err_plot.plot(pen=pg.mkPen("#3498db", width=2), name="ERR")
+
         layout.addWidget(self._pv_plot, stretch=3)
         layout.addWidget(self._out_plot, stretch=1)
+        layout.addWidget(self._err_plot, stretch=1)
 
         self._pause_btn.clicked.connect(self._toggle_pause)
         self._clear_btn.clicked.connect(self.clear)
@@ -280,9 +331,58 @@ class PlotPanel(QWidget):
         self._follow_btn.clicked.connect(self.follow_latest)
         self._fit_btn.clicked.connect(self.fit_all)
 
+        # B-05a：曲线对象建好后再套初始显隐，避免构造期间信号回写配置
+        self._curve_map = {
+            "sp": self._sp_curve,
+            "pv": self._pv_curve,
+            "out": self._out_curve,
+            "err": self._err_curve,
+        }
+        for key, curve in self._curve_map.items():
+            curve.setVisible(self._visible.get(key, True))
+        self._sync_legend_visibility()
+        for key, box in self._curve_checks.items():
+            box.toggled.connect(
+                lambda checked, k=key: self._on_curve_visibility_changed(k, checked)
+            )
+
         # 用户鼠标缩放 / 拖动 / 框选 → 自动进入自由模式（程序 setXRange 不触发本信号）
-        for plot in (self._pv_plot, self._out_plot):
+        for plot in (self._pv_plot, self._out_plot, self._err_plot):
             plot.getViewBox().sigRangeChangedManually.connect(self._on_manual_range)
+
+    def _on_curve_visibility_changed(self, key: str, checked: bool) -> None:
+        """切换单条曲线显隐并写回 ``config.plot_visibility``。"""
+        if key not in self._curve_map:
+            return
+        self._visible[key] = bool(checked)
+        self._curve_map[key].setVisible(bool(checked))
+        self._sync_legend_visibility()
+        self._persist_visibility()
+        self._update_mode_label()
+
+    def _sync_legend_visibility(self) -> None:
+        """图例只登记 SP / PV；曲线藏起来时条目也一并藏，避免造假图例。"""
+        names = {"sp": "设定值 SP", "pv": "过程量 PV"}
+        for key, name in names.items():
+            visible = self._visible.get(key, True)
+            for sample, label in getattr(self._legend, "items", []):
+                if getattr(label, "text", "") == name:
+                    sample.setVisible(visible)
+                    label.setVisible(visible)
+
+    def _persist_visibility(self) -> None:
+        """只更新配置中的显隐键；配置损坏时静默跳过，不影响画图。"""
+        try:
+            path = default_config_path()
+            cfg, _warning = load_config(path)
+            cfg["plot_visibility"] = dict(self._visible)
+            save_config(cfg, path)
+        except Exception:  # noqa: BLE001 - 显隐记忆失败不应打断界面
+            pass
+
+    def visibility_snapshot(self) -> Dict[str, bool]:
+        """供测试与诊断读取当前四条曲线的显隐状态。"""
+        return dict(self._visible)
 
     def _apply_empty_state(self) -> None:
         """无数据空态（card17）：隐藏纵轴、横轴固定跨度、居中提示。
@@ -290,7 +390,7 @@ class PlotPanel(QWidget):
         不再让绘图库按空数据自动给出 0–1 范围（那会被误读成"已经有数据，
         只是曲线贴在底部"）；横轴固定 0–10s，给的是一个还没开始计时的量程。
         """
-        for plot in (self._pv_plot, self._out_plot):
+        for plot in (self._pv_plot, self._out_plot, self._err_plot):
             vb = plot.getViewBox()
             vb.enableAutoRange(x=False, y=False)
             vb.setXRange(0.0, _EMPTY_X_SPAN, padding=0)
@@ -304,7 +404,7 @@ class PlotPanel(QWidget):
 
     def _apply_data_state(self) -> None:
         """第一帧数据到达：撤提示、还原坐标轴与图例、纵轴交回自动/手动开关。"""
-        for plot in (self._pv_plot, self._out_plot):
+        for plot in (self._pv_plot, self._out_plot, self._err_plot):
             plot.showAxis("left")
             plot.showAxis("bottom")
             plot.getViewBox().enableAutoRange(x=False, y=self._y_auto)
@@ -340,13 +440,13 @@ class PlotPanel(QWidget):
             x0 = float(full[0, 0])
             x1 = float(full[-1, 0])
             pad = (x1 - x0) * 0.02 if x1 > x0 else 1.0
-            for plot in (self._pv_plot, self._out_plot):
+            for plot in (self._pv_plot, self._out_plot, self._err_plot):
                 plot.getViewBox().setXRange(x0 - pad, x1 + pad, padding=0)
         self._dirty = True
 
     def append(self, sample: TelemetrySample) -> None:
         x_sec = self._advance_timeline(int(sample.t_ms))
-        row = (x_sec, sample.sp, sample.pv, sample.out)
+        row = (x_sec, sample.sp, sample.pv, sample.out, sample.err)
         if self._count < self._cap:
             self._ring[(self._head + self._count) % self._cap] = row
             self._count += 1
@@ -471,7 +571,7 @@ class PlotPanel(QWidget):
     def _on_yauto_toggled(self, checked: bool) -> None:
         # 纵轴与横轴模式正交：只动 y 的自动范围
         self._y_auto = checked
-        for plot in (self._pv_plot, self._out_plot):
+        for plot in (self._pv_plot, self._out_plot, self._err_plot):
             plot.getViewBox().enableAutoRange(y=checked)
 
     def _on_manual_range(self, axes) -> None:
@@ -490,14 +590,14 @@ class PlotPanel(QWidget):
         self._update_mode_label()
         self._dirty = True
 
-        # 两张图的横轴同段：用户在哪张图上缩放，另一张跟过去
+        # 三张图的横轴同段：用户在哪张图上缩放，其余跟过去
         source = self.sender()
         if source is not None:
             try:
                 xl, xr = source.viewRange()[0]
             except Exception:
                 return
-            for plot in (self._pv_plot, self._out_plot):
+            for plot in (self._pv_plot, self._out_plot, self._err_plot):
                 vb = plot.getViewBox()
                 if vb is not source:
                     vb.setXRange(xl, xr, padding=0)
@@ -525,13 +625,13 @@ class PlotPanel(QWidget):
     @staticmethod
     def _decimate_rows(
         xa: np.ndarray,
-        ymat: np.ndarray,  # (3, n)
+        ymat: np.ndarray,  # (4, n)
         n_buckets: int,
     ) -> Tuple[np.ndarray, List[np.ndarray], bool]:
-        """像素桶抽稀：每桶保留 min 与 max，返回 (x, [y_sp,y_pv,y_out], 是否抽稀)。
+        """像素桶抽稀：每桶保留 min 与 max，返回 (x, [y_sp,y_pv,y_out,y_err], 是否抽稀)。
 
         点数 <= 2×桶数时不抽稀；否则按 x 跨度均分桶，桶内 min/max 各取一点，
-        x 取桶中心 —— 阶跃超调尖峰不会被等间隔取样抹平。三条曲线共享同一
+        x 取桶中心 —— 阶跃超调尖峰不会被等间隔取样抹平。四条曲线共享同一
         份 x 桶划分，min/max 一次 reduceat(axis=1) 算完。
         """
         n = len(xa)
@@ -568,7 +668,7 @@ class PlotPanel(QWidget):
         return outx, outys, True
 
     def _set_shared_x_range(self, xl: float, xr: float) -> None:
-        for plot in (self._pv_plot, self._out_plot):
+        for plot in (self._pv_plot, self._out_plot, self._err_plot):
             plot.getViewBox().setXRange(xl, xr, padding=0)
 
     def _slice_for_view(self, full: np.ndarray, xl: float, xr: float) -> np.ndarray:
@@ -589,7 +689,7 @@ class PlotPanel(QWidget):
         n_buckets = max(8, width)
 
         if n == 0:
-            for curve in (self._sp_curve, self._pv_curve, self._out_curve):
+            for curve in (self._sp_curve, self._pv_curve, self._out_curve, self._err_curve):
                 curve.setData([], [])
             self._cap_hint.setText("")
             if not self._empty_view:
@@ -631,20 +731,21 @@ class PlotPanel(QWidget):
             data = self._slice_for_view(full, xl, xr)
 
         xw = data[:, 0]
-        ymat = data[:, 1:].T  # (3, m)：sp, pv, out
+        ymat = data[:, 1:].T  # (4, m)：sp, pv, out, err
         x0 = float(xw[0])
         span = float(xw[-1] - x0)
 
-        # ---- 共享 x 的像素桶抽稀（三条曲线一次算完）----
+        # ---- 共享 x 的像素桶抽稀（四条曲线一次算完）----
         outx, outys, dec = self._decimate_rows(xw, ymat, n_buckets)
         connect = "pairs" if dec else "all"
 
         self._sp_curve.setData(outx, outys[0], connect=connect)
         self._pv_curve.setData(outx, outys[1], connect=connect)
         self._out_curve.setData(outx, outys[2], connect=connect)
+        self._err_curve.setData(outx, outys[3], connect=connect)
 
         # ---- 纵轴照常按自动/手动；横轴只有跟随模式才按帧设定 ----
-        for plot in (self._pv_plot, self._out_plot):
+        for plot in (self._pv_plot, self._out_plot, self._err_plot):
             plot.getViewBox().enableAutoRange(x=False, y=self._y_auto)
         if self._follow:
             pad = span * 0.02 if span > 0 else 1.0
@@ -654,12 +755,13 @@ class PlotPanel(QWidget):
                 left = max(0.0, left)
             self._set_shared_x_range(left, x_end + pad)
         else:
-            # 自由模式：不碰横轴，但两张图必须同段（防止一处缩放另一处不同步）
+            # 自由模式：不碰横轴，但三张图必须同段（防止一处缩放另一处不同步）
             vr = self._pv_plot.getViewBox().viewRange()[0]
             xl, xr = float(vr[0]), float(vr[1])
-            ovr = self._out_plot.getViewBox().viewRange()[0]
-            if abs(float(ovr[0]) - xl) > 1e-9 or abs(float(ovr[1]) - xr) > 1e-9:
-                self._out_plot.getViewBox().setXRange(xl, xr, padding=0)
+            for plot in (self._out_plot, self._err_plot):
+                ovr = plot.getViewBox().viewRange()[0]
+                if abs(float(ovr[0]) - xl) > 1e-9 or abs(float(ovr[1]) - xr) > 1e-9:
+                    plot.getViewBox().setXRange(xl, xr, padding=0)
 
         # ---- 提示：时间轴重启 > 淘汰 > 上限 ----
         if self._timeline_note and x_end >= 3.0:
