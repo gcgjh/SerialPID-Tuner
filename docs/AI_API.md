@@ -21,8 +21,10 @@
 | GET | `/api/telemetry` | `limit`（默认 100，上限 5000） | `{ok, limit, count, samples:[{t_ms,sp,pv,out,err}, …]}` | 最近 N 条遥测，**按时间升序**；`samples` 是数组，不是顶层裸数组 |
 | GET | `/api/telemetry/csv` | — | `text/csv; charset=utf-8`（带 BOM） | 与界面「导出 CSV」**同源同格式**，可直接存文件 |
 | GET | `/api/frames` | `limit`（默认 100，上限 5000） | `{ok, limit, count, frames:[{t_ms,dir,dir_label,type,name,len,payload,summary}, …]}` | 帧日志最近 N 条，给原始证据而不只是加工后的遥测 |
+| GET | `/api/model` | `limit`（漂移历史条数，默认 10、上限 100） | `{ok, available, limit, count, latest, history:[{recorded_at,status,family,gain,tau1_s,tau2_s,delay_s,r2,rmse}, …], identify}` | **最近一次辨识结果 + 漂移历史**（`identify` 块见 §3.1）；只读缓存，**不触发**新的辨识 |
 | POST | `/api/pid` | `{kp, ki, kd, sp}` | `200` + `{ok, accepted, kp, ki, kd, sp, result}`（设备 ACK 回显） | 改 PID 参数；与界面「下发 PID 参数」同一条 pack→发送→等 ACK 路径 |
 | POST | `/api/sp` | `{sp}` | `200` + `{ok, accepted, sp, confirmed_by:"telemetry", message}` | 只改目标值；紧急停止也走这里 |
+| POST | `/api/model/identify` | `{window_s}` 或 `{start_ms,end_ms}`，可选 `{model,smooth}` | `200` + `{ok, status, identifiable, kind, family, params, confidence, residual, window, segment, models_tried, notes, reason, engine, writes_device}` | **触发一次辨识**：只读遥测做计算，**不写任何设备参数**（见 §3.1） |
 | POST | `/api/step` | `{amp, hold_ms}` | —— | 二期功能，**当前恒返回 `501 not_implemented`**，调参脚本不依赖它 |
 
 `/api/pid` 的 `200` 是**设备 ACK 回显**，不是"已提交"的乐观答复；设备拒绝时回
@@ -34,21 +36,21 @@
 
 响应体统一是 `{"ok": false, "error": "<机器码>", "message": "<中文说明>"}`（部分分支还带
 `hint`），`error` 取值：`invalid_param` / `invalid_limit` / `bad_request` /
-`unsupported_media_type` / `body_too_large` / `unauthorized` / `not_found` /
-`method_not_allowed` / `not_connected` / `not_implemented` / `device_rejected` /
-`ack_timeout` / `dispatch_timeout` / `internal`。
+`unsupported_media_type` / `body_too_large` / `json_nesting_too_deep` /
+`unauthorized` / `not_found` / `method_not_allowed` / `not_connected` /
+`not_implemented` / `device_rejected` / `ack_timeout` / `dispatch_timeout` / `internal`。
 
 | 状态码 | 含义 | 建议动作 |
 | --- | --- | --- |
 | `200` | 已接受并拿到 ACK / 遥测回显 | 用回显值与预期比对，不一致以回显为准 |
-| `400` | 参数非法（缺字段、非数字、`NaN/inf`、超出界面同源量程、float32 溢出），或设备拒绝（`device_rejected`） | 读 `message` 修正后重发；**不要**用改小步长去猜边界 |
-| `400` | 请求格式错：坏 JSON、空体、`Content-Length` 非法、`chunked`（不支持）、`Content-Type` 不是 `application/json`（`bad_request` / `unsupported_media_type`） | 按 `message` 改正请求本身；`Content-Type: application/json` 必须带对 |
+| `400` | 参数非法（缺字段、非数字、`NaN/inf`、超出界面同源量程、float32 溢出；辨识端点的窗口/模型/平滑窗口写错也落这里），或设备拒绝（`device_rejected`） | 读 `message` 修正后重发；**不要**用改小步长去猜边界 |
+| `400` | 请求格式错：坏 JSON、空体、`Content-Length` 非法、`chunked`（不支持）、深嵌套（`json_nesting_too_deep`）、`Content-Type` 不是 `application/json`（`bad_request` / `unsupported_media_type`） | 按 `message` 改正请求本身；`Content-Type: application/json` 必须带对 |
 | `401` | `X-Token` 缺失或错误（`unauthorized`） | 到 `config.json` 取 `http_api.token`，不要重试风暴 |
 | `404` | 路径不存在（`not_found`） | 查本节端点表；`/api/step` 是 `501` 而不是 `404` |
-| `405` | 方法不对（如 `GET /api/pid`，`method_not_allowed`） | 用表里的方法 |
-| `409` | 未连接（`not_connected`） | 先看 `/api/status.connected`，再让人工接线/连接 |
+| `405` | 方法不对（如 `GET /api/pid`、`GET /api/model/identify`，`method_not_allowed`） | 用表里的方法 |
+| `409` | 未连接（`not_connected`），或**辨识时缓冲里一段数据都没有** | 先看 `/api/status.connected`；辨识要等遥测累积 ≥30 拍再调。注意"数据不够、判不可辨识"是 `200` + `not_identifiable`，不是 409 |
 | `413` | 请求体超过 64 KiB（`body_too_large`） | POST 只该发四个数，检查是不是发错内容。服务端会先有界地排掉超量部分再回包，所以客户端能正常读到 413（不会被连接重置掩盖） |
-| `501` | 二期功能未实现（`not_implemented`，仅 `/api/step`） | 阶跃测试用界面面板 |
+| `501` | 二期功能未实现（`not_implemented`：`/api/step`，或运行时没接辨识引擎时的 `/api/model/identify`） | 阶跃测试用界面面板；辨识请用当前版本的上位机 |
 | `504` | 等 ACK/回显超时（`ack_timeout`），或下发动作没能投到主线程（`dispatch_timeout`），**结果未知** | **查 `/api/status` 的 `params`**，不要立刻重发 |
 | `500` | 服务端内部错误（`internal`），响应体是**固定文案**，不含异常类名 / 路径 / 栈 | 记录时间点与响应体，重启上位机 API；详细异常只在上位机日志（logger `serialpid.api`）里 |
 
@@ -82,7 +84,69 @@ curl -s -X POST http://127.0.0.1:8321/api/pid \
 # 只改 SP（紧急停止时也用它把 SP 拉回安全值）
 curl -s -X POST http://127.0.0.1:8321/api/sp \
   -H "Content-Type: application/json" -d '{"sp":55}'
+
+# 最近一次辨识结果 + 漂移历史（identify 为 null 表示本次进程还没辨识过）
+curl -s "http://127.0.0.1:8321/api/model?limit=10"
+
+# 触发一次辨识：最近 120 s 遥测（纯计算，不下发任何参数）
+curl -s -X POST http://127.0.0.1:8321/api/model/identify \
+  -H "Content-Type: application/json" -d '{"window_s":120}'
+
+# 指定时间段（设备时间戳毫秒）：只拿阶跃那一段
+curl -s -X POST http://127.0.0.1:8321/api/model/identify \
+  -H "Content-Type: application/json" -d '{"start_ms":1730000000000,"end_ms":1730000600000}'
 ```
+
+### 3.1 模型与辨识端点（card58）
+
+`GET /api/model` 只读：返回最近一次辨识（`identify`，本进程里跑过的优先，否则摊平
+漂移记录最后一条）与定时辨识器写下的漂移历史（`latest` / `history`）。**它不会
+替你算一次辨识**——打开面板/轮询状态不该有计算副作用。
+
+`POST /api/model/identify` 才触发计算，body 只接受四个键（其它键一律 `400`，
+不静默忽略）：
+
+| 字段 | 类型 | 缺省 | 约束 |
+| --- | --- | --- | --- |
+| `window_s` | 数字（秒） | `120` | `[1, 3600]`；与 `start_ms/end_ms` **互斥** |
+| `start_ms` / `end_ms` | 整数毫秒 | — | 必须同时给；`0 ≤ start < end`；跨度 `[1, 3600] s` |
+| `model` | 字符串 | `auto` | `auto` / `fopdt` / `sopdt`（大小写不敏感） |
+| `smooth` | 整数（拍） | `5` | `[0, 121]`；开口别开到几百拍，会把阶跃前沿抹平 |
+
+成功回包（示例中的参数字面值取自真机 `Ki015_878s.csv` 那一段，`n` / `dt_s` /
+`window` 随你传的窗口而变；字段含义见 `docs/IDENTIFICATION.md` §四）：
+
+```json
+{
+  "ok": true,
+  "status": "low_confidence",
+  "identifiable": true,
+  "kind": "FOPDT",
+  "family": "FOPDT",
+  "params": {"gain": 0.193, "tau1_s": 142.0, "tau2_s": null, "delay_s": 45.4},
+  "confidence": {"r2": 0.9254, "rmse": 0.064, "n": 4390, "dt_s": 0.2, "smooth": 5},
+  "residual": {"points": 900, "rmse": 0.064, "max_abs": 0.31},
+  "window": {"source": "telemetry", "requested": {"window_s": 878.0},
+             "rows": 4390, "duration_s": 878.0, "start_ms": 0, "end_ms": 878000},
+  "reason": "闭环数据：参数只能定性参考",
+  "writes_device": false
+}
+```
+
+三条必须读对的语义：
+
+1. `status` 三态 `ok / low_confidence / not_identifiable`；**闭环数据最高只给
+   `low_confidence`**，`ok` 只出现在有干净阶跃激励的开环段。
+2. `params` 为 `null` 且 `status == "not_identifiable"` 时，**就是没有可用模型**——
+   `confidence.r2` 仍会给（诊断用），但不许把它当"参数只是没显示"。真机
+   `Ki015_19.6min_20000frames.csv` 就是这个结论：R²=0.162，闭环无阶跃激励。
+3. `writes_device: false` 是回包里的承诺：这个端点不碰串口、不改 SP、不改 PID。
+   想改参数仍然只能走 `/api/pid`、`/api/sp`。
+
+错误分支：窗口/模型/平滑写错 → `400 invalid_param`；缓冲区里**一段数据都没有**
+→ `409 not_connected`（附 `hint`）；区间内查不到样本 → `400 invalid_param`
+（`message` 会给出缓冲实际覆盖的时间范围）；运行时没接辨识引擎 → `501`。
+**不会**出现"200 + 空参数"或"500 + 伪模型"。
 
 未连接时写参数的返回示例（实测）：
 
@@ -256,6 +320,7 @@ python tools/ai_tune_demo.py
 | `GET /api/status`、`/api/telemetry`、`/api/frames`、`/api/telemetry/csv`、`/api/model` | 只读 | token（若配）→ `limit` 解析（≤5000 / ≤100）→ 读线程安全快照 | 不写参数、不触发辨识 / 阶跃 / 连接动作；HTTP 线程不碰 Qt 对象 |
 | `POST /api/pid` | 写（与界面同一条下发路径） | token → Content-Type → 64 KiB → JSON 对象 → 四字段齐全 → 每项必须是数字且有限（拒 bool / 字符串 / NaN / Inf / 超 float 范围的大整数）→ 量程（`config.param_limits`，与输入框同源）→ `pack_pid_set` 的 float32 范围 → 主线程下发 → 等 `PID_ACK` | 不能跳过任何一道；不能乐观返回"已提交"；设备拒绝必须回 400 |
 | `POST /api/sp` | 写 | 同上（单字段）；确认靠遥测回显（`SP_SET` 无独立 ACK） | 没有回显就只能是 504，不能假报 200 |
+| `POST /api/model/identify` | 只读（计算，但不写设备） | token → Content-Type → 64 KiB → JSON 对象 → 只认四个键（未知键 400，不静默忽略）→ 窗口/区间/模型/平滑边界 → 只读 `TelemetryBuffer` 线程安全快照 + numpy 引擎 → 结果进内存缓存 | 不下发任何帧（回包 `writes_device:false`，用例钉住 handler 里不出现写入/打包函数）；不伪造 `not_identifiable` 的参数；不在 GET 侧偷偷跑计算 |
 | `POST /api/step` | 二期 | token → 直接 `501` | 当前不做任何动作 |
 | 未知路径 / 方法不对 | 路由 | `404 not_found` / `405 method_not_allowed` | 不泄露路由表以外的东西 |
 | 非 `/api` 前缀 | 无鉴权 | 直接 `404` | 没有数据面，也没有可用路由 |
@@ -323,11 +388,13 @@ python tools/ai_tune_demo.py
 ### 9.6 攻击套件
 
 ```powershell
-python -m pytest pc/tests/test_api_security.py -q      # 7 组 74 例，约 14 s
+python -m pytest pc/tests/test_api_security.py -q      # 8 组 146 例，约 22 s
+python -m pytest pc/tests/test_api_identify.py -q      # 辨识集成链路 14 例，约 4 s
 ```
 
 - 组名对应上面的七个面：量程注入 / 格式攻击 / Token 边界 / 并发写入 / ACK 超时语义 /
-  绑定边界 / 信息泄露。
+  绑定边界 / 信息泄露；第八组是 `card58` 的辨识端点（鉴权 / 参数边界 / 前置条件 /
+  不写设备），断言同时要求 `runtime.identify_calls == []`（"被拒 ≠ 白跑一次计算"）。
 - **不触发真机动作**：服务端组用假 `ApiRuntime`，写入组用 `MainWindow` + 假 `CommWorker`，
   没有任何真实串口；`/api/step` 恒 501，不会被这套用例意外调用。
 - 每个"被拒绝"的断言同时验 `runtime.writes == []`——只看状态码会漏掉

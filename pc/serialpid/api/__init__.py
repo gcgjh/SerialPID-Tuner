@@ -8,8 +8,11 @@ Qt 侧的接线在 ``serialpid.gui.api_bridge``，本包不导入 PySide6。
 from __future__ import annotations
 
 from .server import (
+    DEFAULT_IDENTIFY_WINDOW_S,
     DEFAULT_PORT,
     DEFAULT_TELEMETRY_LIMIT,
+    IdentifyUnavailable,
+    MAX_IDENTIFY_WINDOW_S,
     MAX_TELEMETRY_LIMIT,
     ApiBindError,
     ApiServer,
@@ -19,8 +22,11 @@ from .server import (
 __all__ = [
     "ApiServer",
     "ApiBindError",
+    "IdentifyUnavailable",
     "WriteOutcome",
+    "DEFAULT_IDENTIFY_WINDOW_S",
     "DEFAULT_PORT",
     "DEFAULT_TELEMETRY_LIMIT",
+    "MAX_IDENTIFY_WINDOW_S",
     "MAX_TELEMETRY_LIMIT",
 ]

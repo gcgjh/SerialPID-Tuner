@@ -25,6 +25,7 @@ import logging
 import math
 import socket
 import threading
+import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Protocol
@@ -36,6 +37,8 @@ from ..protocol import ProtocolError, pack_pid_set, pack_sp_set
 DEFAULT_PORT = 8321
 #: 端口被占用时向后顺延的最大次数（8321 → 8340）
 PORT_FALLBACK_ATTEMPTS = 20
+#: 停止服务时等在处理的请求自己退出连接的最长秒数（见 server_close 的注释）
+_CONNECTION_DRAIN_S = 1.0
 
 #: 遥测默认条数与上限（卡片：默认 100、上限 5000）
 DEFAULT_TELEMETRY_LIMIT = 100
@@ -47,8 +50,25 @@ MAX_FRAME_LIMIT = 5000
 DEFAULT_MODEL_HISTORY_LIMIT = 10
 MAX_MODEL_HISTORY_LIMIT = 100
 
+#: POST /api/model/identify 的默认数据窗口（最近多少秒遥测）
+DEFAULT_IDENTIFY_WINDOW_S = 120.0
+#: 单次辨识可指定的最长窗口（秒）：再长也只是抽稀到 900 点，没有信息增益
+MAX_IDENTIFY_WINDOW_S = 3600.0
+#: 支持的模型族（与 serialpid.ident.IdentConfig.model 同源）
+IDENTIFY_MODELS = ("auto", "fopdt", "sopdt")
+#: 平滑窗口上限（拍）：窗口开到几百拍会把阶跃前沿抹平，结果更不可信
+MAX_IDENTIFY_SMOOTH = 121
+#: POST /api/model/identify 允许出现的键（其它一律 400，避免"拼错键被静默忽略"）
+IDENTIFY_KEYS = ("window_s", "start_ms", "end_ms", "model", "smooth")
+
 #: 请求体上限（POST 只收四个数，64 KiB 足够；挡住误发的巨型 payload）
 MAX_BODY_BYTES = 64 * 1024
+#: JSON 最大嵌套层数（含最外层对象/数组）。Python 3.13.3 的 C JSON 解析器
+#: 对超深嵌套可能不抛 RecursionError 而是直接 abort 整个进程；64 KiB 体积
+#: 上限拦不住"几百字节、几千层"的 payload，所以必须在进解析器前做深度预检。
+JSON_MAX_NESTING = 64
+#: 深嵌套拒绝的机器码（与其它错误码同为 snake_case，便于客户端按码分支）
+JSON_TOO_DEEP_ERROR = "json_nesting_too_deep"
 #: 拒绝超大请求体时最多再读掉多少字节：不读完成就 close 会直接发 RST，
 #: 客户端连 413 都看不到（Windows 上表现为 WinError 10053）。上限防止被拖成长连接。
 MAX_BODY_DISCARD_BYTES = 8 * 1024 * 1024
@@ -64,6 +84,18 @@ class _BodyTooLarge(ValueError):
     def __init__(self, length: int) -> None:
         super().__init__(f"请求体 {length} 字节超过上限 {MAX_BODY_BYTES} 字节")
         self.length = length
+
+
+class JsonNestingTooDeep(ValueError):
+    """请求体 JSON 嵌套超过 :data:`JSON_MAX_NESTING` 层（进解析器前就被拦下）。"""
+
+
+class IdentifyUnavailable(RuntimeError):
+    """运行时没有可辨识的数据（buffer 为空 / 采集未开始）——映射 409。
+
+    与"数据不够、判不可辨识"不是一回事：后者仍返回 200 + ``not_identifiable``，
+    因为那是对**已有数据**的诚实结论；这里连一段数据都没有，属于前置条件缺失。
+    """
 
 
 #: 500 的固定文案：不含异常类名、异常文本、绝对路径、栈帧。
@@ -132,6 +164,82 @@ class ApiRuntime(Protocol):
     def write_pid(self, kp: float, ki: float, kd: float, sp: float) -> WriteOutcome: ...
 
     def write_sp(self, sp: float) -> WriteOutcome: ...
+
+    # -- 可选能力（card58）------------------------------------------------
+    #: 最近一次辨识结果（``GET /api/model`` 的 ``identify`` 字段）；
+    #: 没有实现时该字段为 ``None``，不影响旧的 ``latest`` / ``history``。
+    # def last_identify(self) -> Optional[Dict[str, Any]]: ...
+    #: 触发一次辨识（**纯计算**，不下发任何设备参数）。
+    # def identify(self, *, window_s, start_ms, end_ms, model, smooth) -> Dict[str, Any]: ...
+
+
+# ---------------------------------------------------------------------------
+# JSON 入口（所有端点共用；解析前先做深度预检）
+# ---------------------------------------------------------------------------
+
+
+def _json_exceeds_nesting_limit(
+    raw: bytes, limit: int = JSON_MAX_NESTING
+) -> bool:
+    """逐字节跟踪 ``{`` / ``[`` 的嵌套深度，超过 ``limit`` 立即返回。
+
+    字符串字面量里的花括号不算深度（``"a{b}"`` 只是文本）；转义引号
+    ``\\"`` 不结束字符串，``\\\\`` 之后的反斜杠才重新获得转义能力。
+    只做深度判断，不做语法校验：括号不配对留给 ``json.loads`` 去报错。
+
+    纯 Python 扫描一个 ≤64 KiB 的 body 是毫秒级；这里刻意不用正则，
+    因为正则要同时处理转义、引号和两种括号，写错的代价是把合法请求误拒。
+    """
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:  # backslash
+                escaped = True
+            elif byte == 0x22:  # double quote
+                in_string = False
+            continue
+        if byte == 0x22:
+            in_string = True
+        elif byte == 0x7B or byte == 0x5B:  # { [
+            depth += 1
+            if depth > limit:
+                return True
+        elif byte == 0x7D or byte == 0x5D:  # } ]
+            if depth > 0:
+                depth -= 1
+    return False
+
+
+def safe_json_loads(body: bytes) -> Any:
+    """唯一 JSON 解析入口：深度预检 → UTF-8 解码 → ``json.loads``。
+
+    深度预检必须先于解析器执行：Python 3.13.3 的 ``_json`` C 解析器在
+    超深嵌套时可能直接 abort（不抛 ``RecursionError``），任何 Python 侧
+    ``except`` 都接不住。64 层对正常参数对象绰绰有余（实际只有 2 层）。
+    """
+    if not body:
+        raise ValueError("请求体为空，需要 JSON 对象")
+    if _json_exceeds_nesting_limit(body):
+        raise JsonNestingTooDeep(
+            f"请求体 JSON 嵌套超过 {JSON_MAX_NESTING} 层，请改为扁平对象"
+        )
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"请求体不是合法 JSON：{exc}") from None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"请求体不是合法 JSON：{exc}") from None
+    except RecursionError:
+        # 预检已挡住超深 payload；这里只是防御性兜底（比如未来预检上限被调大）。
+        raise JsonNestingTooDeep(
+            f"请求体 JSON 嵌套超过 {JSON_MAX_NESTING} 层，请改为扁平对象"
+        ) from None
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +322,99 @@ def _parse_limit(
     return min(value, maximum)
 
 
+def _parse_int_number(raw: Any, name: str) -> int:
+    """整数型参数：拒绝 bool / 字符串 / 非有限浮点；浮点带小数位也不收。"""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"{name} 必须是整数（毫秒时间戳或拍数），收到 {raw!r}")
+    try:
+        value = float(raw)
+    except OverflowError:
+        raise ValueError(f"{name} 数值过大") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{name} 必须是有限数值，收到 {raw!r}")
+    if value != int(value):
+        raise ValueError(f"{name} 必须是整数，收到 {raw!r}")
+    return int(value)
+
+
+def _parse_identify_options(body: Any) -> Dict[str, Any]:
+    """``POST /api/model/identify`` 的 body -> 运行时调用的关键字参数。
+
+    允许两种窗口写法（互斥）：
+    * ``{"window_s": 120}`` —— 最近 N 秒遥测；
+    * ``{"start_ms": .., "end_ms": ..}`` —— 指定时间段（设备时间戳，毫秒）。
+    ``model`` / ``smooth`` 可选；不传则用默认 ``auto`` / ``5``。
+    """
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        raise ValueError(
+            "请求体必须是 JSON 对象，例如 {\"window_s\":120} 或 "
+            "{\"start_ms\":0,\"end_ms\":60000}"
+        )
+    unknown = [key for key in body if key not in IDENTIFY_KEYS]
+    if unknown:
+        raise ValueError(
+            f"不认识的字段 {unknown}；允许：{list(IDENTIFY_KEYS)}"
+            "（window_s 与 start_ms/end_ms 二选一）"
+        )
+
+    has_window = "window_s" in body
+    has_range = "start_ms" in body or "end_ms" in body
+    if has_window and has_range:
+        raise ValueError("window_s 与 start_ms/end_ms 不能同时给，请二选一")
+
+    options: Dict[str, Any] = {}
+    if has_range:
+        missing = [k for k in ("start_ms", "end_ms") if k not in body]
+        if missing:
+            raise ValueError(f"指定时间段要同时给 start_ms 与 end_ms，缺 {missing}")
+        start = _parse_int_number(body["start_ms"], "start_ms")
+        end = _parse_int_number(body["end_ms"], "end_ms")
+        if start < 0 or end < 0:
+            raise ValueError("start_ms / end_ms 必须是非负毫秒时间戳")
+        if end <= start:
+            raise ValueError(f"end_ms({end}) 必须大于 start_ms({start})")
+        span_s = (end - start) / 1000.0
+        if span_s > MAX_IDENTIFY_WINDOW_S:
+            raise ValueError(
+                f"时间段 {span_s:g} s 超过上限 {MAX_IDENTIFY_WINDOW_S:g} s"
+            )
+        if span_s < 1.0:
+            raise ValueError(f"时间段 {span_s:g} s 太短，至少要 1 s")
+        options["start_ms"] = start
+        options["end_ms"] = end
+    else:
+        if has_window:
+            window = _parse_number(body["window_s"], "window_s")
+            if window < 1.0 or window > MAX_IDENTIFY_WINDOW_S:
+                raise ValueError(
+                    f"window_s={window:g} 超出允许范围 [1, {MAX_IDENTIFY_WINDOW_S:g}] s"
+                )
+            options["window_s"] = window
+        else:
+            options["window_s"] = DEFAULT_IDENTIFY_WINDOW_S
+
+    model = body.get("model", "auto")
+    if not isinstance(model, str):
+        raise ValueError(f"model 必须是字符串，收到 {model!r}")
+    model = model.strip().lower()
+    if model not in IDENTIFY_MODELS:
+        raise ValueError(f"model 只能是 {'/'.join(IDENTIFY_MODELS)}，收到 {model!r}")
+    options["model"] = model
+
+    if "smooth" in body:
+        smooth = _parse_int_number(body["smooth"], "smooth")
+        if smooth < 0 or smooth > MAX_IDENTIFY_SMOOTH:
+            raise ValueError(
+                f"smooth={smooth} 超出允许范围 [0, {MAX_IDENTIFY_SMOOTH}] 拍"
+            )
+        options["smooth"] = smooth
+    else:
+        options["smooth"] = 5
+    return options
+
+
 # ---------------------------------------------------------------------------
 # HTTP 服务
 # ---------------------------------------------------------------------------
@@ -249,18 +450,30 @@ class _ApiHTTPServer(ThreadingHTTPServer):
         super().shutdown_request(request)
 
     def server_close(self) -> None:
+        # 只 shutdown、不当场 close：请求线程正卡在 ``sendall``/``recv`` 上时，
+        # 从本线程直接 ``close()`` 同一个 socket 是"一边用一边释放 fd"，
+        # Windows 上实测会打出 ``Windows fatal exception: access violation``
+        # （栈停在 socketserver 的 write，随后 Fatal Python error: Aborted，
+        # 不是断言失败）。shutdown 只让阻塞的收发返回错误，fd 由请求线程自己在
+        # ``shutdown_request`` 里关闭。
         with self._connections_lock:
             connections = list(self._connections)
-            self._connections.clear()
         for request in connections:
             try:
                 request.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            try:
-                request.close()
-            except OSError:
-                pass
+        # 给请求线程一点时间自己收尾；正常路径几十毫秒内就清空。
+        deadline = time.monotonic() + _CONNECTION_DRAIN_S
+        while time.monotonic() < deadline:
+            with self._connections_lock:
+                if not self._connections:
+                    break
+            time.sleep(0.01)
+        # 仍留下的只在一种情况下出现：处理线程卡在别处（例如用户回调死锁）。
+        # 这时候宁可漏一个 fd（进程内，daemon 线程）也不在别人的收发路径上 close。
+        with self._connections_lock:
+            self._connections.clear()
         super().server_close()
 
 
@@ -547,6 +760,7 @@ class ApiServer:
             "/api/pid": self._post_pid,
             "/api/sp": self._post_sp,
             "/api/step": self._post_step,
+            "/api/model/identify": self._post_identify,
         }
 
         if method == "GET":
@@ -632,6 +846,7 @@ class ApiServer:
                 "count": 0,
                 "latest": None,
                 "history": [],
+                "identify": None,
                 "message": "当前运行时没有模型漂移记录",
             }
         payload = dict(getter(limit) or {})
@@ -641,21 +856,22 @@ class ApiServer:
         payload.setdefault("history", [])
         payload.setdefault("count", len(payload["history"]))
         payload.setdefault("latest", None)
+        # card58：最近一次辨识结果（内存里刚跑过的优先，否则由运行时从漂移记录取）。
+        # 读端点只读缓存，**不**触发一次新的辨识——"打开面板"不该有计算副作用。
+        if "identify" not in payload:
+            last = getattr(self.runtime, "last_identify", None)
+            try:
+                payload["identify"] = last() if callable(last) else None
+            except Exception:  # noqa: BLE001 - 辨识缓存读失败不该让 /api/model 500
+                _LOG.exception("读取最近一次辨识结果失败")
+                payload["identify"] = None
         return 200, payload
 
     # ---- 写入端点 ---------------------------------------------------------
 
     def _load_json(self, body: bytes) -> Any:
-        if not body:
-            raise ValueError("请求体为空，需要 JSON 对象")
-        try:
-            return json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"请求体不是合法 JSON：{exc}") from None
-        except RecursionError:
-            # 几千层嵌套的数组也能塞进 64 KiB；递归解析会打穿栈深度，
-            # 这是调用方输入问题（400），不是服务端内部错误（500）。
-            raise ValueError("请求体嵌套层级过深，需要扁平 JSON 对象") from None
+        """写端点的统一 JSON 入口：只调 :func:`safe_json_loads`，禁止直调解析器。"""
+        return safe_json_loads(body)
 
     def _post_pid(self, body: bytes) -> tuple:
         try:
@@ -663,6 +879,8 @@ class ApiServer:
             values = _validate_fields(payload, ("kp", "ki", "kd", "sp"), self.runtime.param_limits)
             # protocol 层再守一道有限性 / float32 范围（服务端与界面同一条打包函数）
             pack_pid_set(values["kp"], values["ki"], values["kd"], values["sp"])
+        except JsonNestingTooDeep as exc:
+            return 400, {"ok": False, "error": JSON_TOO_DEEP_ERROR, "message": str(exc)}
         except (ValueError, ProtocolError) as exc:
             return 400, {"ok": False, "error": "invalid_param", "message": str(exc)}
         outcome = self.runtime.write_pid(
@@ -675,6 +893,8 @@ class ApiServer:
             payload = self._load_json(body)
             values = _validate_fields(payload, ("sp",), self.runtime.param_limits)
             pack_sp_set(values["sp"])
+        except JsonNestingTooDeep as exc:
+            return 400, {"ok": False, "error": JSON_TOO_DEEP_ERROR, "message": str(exc)}
         except (ValueError, ProtocolError) as exc:
             return 400, {"ok": False, "error": "invalid_param", "message": str(exc)}
         outcome = self.runtime.write_sp(values["sp"])
@@ -688,6 +908,36 @@ class ApiServer:
             "阶跃测试请用界面「阶跃测试」面板。",
         }
 
+    def _post_identify(self, body: bytes) -> tuple:
+        """触发一次辨识：**纯计算**，只读遥测快照，碰不到串口、改不了参数。"""
+        try:
+            options = _parse_identify_options(self._load_json(body) if body else None)
+        except JsonNestingTooDeep as exc:
+            return 400, {"ok": False, "error": JSON_TOO_DEEP_ERROR, "message": str(exc)}
+        except ValueError as exc:
+            return 400, {"ok": False, "error": "invalid_param", "message": str(exc)}
+        identify = getattr(self.runtime, "identify", None)
+        if not callable(identify):
+            return 501, {
+                "ok": False,
+                "error": "not_implemented",
+                "message": "当前运行时不提供辨识能力（界面未接辨识引擎）",
+            }
+        try:
+            result = dict(identify(**options) or {})
+        except IdentifyUnavailable as exc:
+            return 409, {
+                "ok": False,
+                "error": "not_connected",
+                "message": str(exc),
+                "hint": "先在界面点「连接」（或用内置模拟器跑起来）让遥测累积几分钟，再调辨识",
+            }
+        except ValueError as exc:
+            return 400, {"ok": False, "error": "invalid_param", "message": str(exc)}
+        result.setdefault("ok", True)
+        result.setdefault("writes_device", False)
+        return 200, result
+
     # ---- 错误响应 ---------------------------------------------------------
 
     def _not_found(self, path: str) -> tuple:
@@ -695,7 +945,8 @@ class ApiServer:
             "ok": False,
             "error": "not_found",
             "message": f"未知端点 {path}；可用：GET /api/status、/api/telemetry、"
-            "/api/telemetry/csv、/api/frames；POST /api/pid、/api/sp",
+            "/api/telemetry/csv、/api/frames、/api/model；"
+            "POST /api/pid、/api/sp、/api/model/identify",
         }
 
     def _method_not_allowed(self, method: str, allowed: str) -> tuple:
