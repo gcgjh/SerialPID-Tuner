@@ -26,11 +26,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QObject, QTimer
 
-from ..api.server import ApiServer, WriteOutcome
+from ..api.server import ApiServer, IdentifyUnavailable, WriteOutcome
 from ..config import DEFAULT_PARAM_LIMITS
 from ..csv_export import render_telemetry_csv
 from ..frame_trace import DIR_LABELS
-from ..model_drift import read_records, summarize
+from ..model_drift import now_iso, read_records, summarize
 from ..protocol import ProtocolError, pack_pid_set, pack_sp_set
 
 #: 等 ACK 的默认超时（秒）：卡片指定 2 s
@@ -100,6 +100,9 @@ class ApiBridge(QObject):
         self._write_lock = threading.Lock()
         self._last_ack: Optional[Dict[str, Any]] = None
         self._last_ack_at = 0.0
+        #: card58：最近一次辨识结果（POST /api/model/identify 或界面「立即辨识」写入）
+        self._identify_lock = threading.Lock()
+        self._last_identify: Optional[Dict[str, Any]] = None
         self._started_at = time.monotonic()
         # 界面输入框的值必须由 GUI 线程读出后缓存，HTTP 线程只读缓存，
         # 否则就是"HTTP 线程碰 Qt 对象"——卡片红线。
@@ -278,6 +281,7 @@ class ApiBridge(QObject):
                 "count": 0,
                 "latest": None,
                 "history": [],
+                "identify": None,
                 "message": f"漂移记录读取失败：{exc}"[:200],
             }
         summary = summarize(records)
@@ -285,7 +289,176 @@ class ApiBridge(QObject):
             summary["message"] = (
                 "还没有模型漂移记录；运行 tools/model_tracker.py --once 采集一次"
             )
+        # card58：最近一次辨识结果（内存里的优先，否则从漂移记录最后一条摊平）。
+        # 只读缓存，**不**在这里跑一次辨识——GET 不该有计算副作用。
+        summary["identify"] = self.last_identify() or self._identify_from_drift(summary)
         return summary
+
+    # ---- 辨识（card58）：纯计算，只读遥测快照 ---------------------------------
+
+    def last_identify(self) -> Optional[Dict[str, Any]]:
+        """本进程内最近一次辨识结果（``POST /api/model/identify`` 或界面触发）。"""
+        with self._identify_lock:
+            return dict(self._last_identify) if self._last_identify else None
+
+    def identify(
+        self,
+        *,
+        window_s: Optional[float] = None,
+        start_ms: Optional[int] = None,
+        end_ms: Optional[int] = None,
+        model: str = "auto",
+        smooth: int = 5,
+    ) -> Dict[str, Any]:
+        """从遥测缓冲里取一段数据做一次辨识。
+
+        * 只读 ``TelemetryBuffer`` 的线程安全快照，**不**碰串口、**不**写任何设备参数；
+        * 没有样本 -> :class:`IdentifyUnavailable`（服务端映射 409）；
+        * 指定的时间段里没有样本 -> ``ValueError``（映射 400，属于调用方范围写错）；
+        * 数据够但质量不够 -> 照常返回 ``not_identifiable``，**不给参数**。
+        """
+        buffer = getattr(self._window, "_buffer", None)
+        all_samples = buffer.samples() if buffer is not None else []
+        if not all_samples:
+            raise IdentifyUnavailable(
+                "遥测缓冲里没有任何样本，无法辨识（界面还没连接 / 还没开始采集）"
+            )
+
+        if start_ms is not None and end_ms is not None:
+            picked = [s for s in all_samples if start_ms <= int(s.t_ms) <= end_ms]
+            if not picked:
+                raise ValueError(
+                    f"指定时间段 [{int(start_ms)}, {int(end_ms)}] ms 内没有遥测样本；"
+                    f"当前缓冲覆盖 {int(all_samples[0].t_ms)}–{int(all_samples[-1].t_ms)} ms"
+                )
+            requested = {"start_ms": int(start_ms), "end_ms": int(end_ms)}
+        else:
+            span_ms = float(window_s or 0.0) * 1000.0
+            last_t = int(all_samples[-1].t_ms)
+            cutoff = last_t - span_ms
+            picked = [s for s in all_samples if int(s.t_ms) >= cutoff] if span_ms > 0 else list(all_samples)
+            if not picked:
+                raise ValueError("窗口内没有遥测样本")
+            requested = {"window_s": float(window_s or 0.0)}
+
+        if len(picked) < 2:
+            raise ValueError(f"窗口内只有 {len(picked)} 个样本，至少要 2 个才能辨识")
+
+        from ..ident import IdentConfig, IdentDataError, identify_series, series_from_arrays
+
+        t = [int(s.t_ms) / 1000.0 for s in picked]
+        out = [float(s.out) for s in picked]
+        pv = [float(s.pv) for s in picked]
+        sp_values = [self._num(s.sp) for s in picked]
+        sp = None if any(v is None for v in sp_values) else sp_values
+        series = series_from_arrays(t, out, pv, sp, t_unit="s", name="telemetry-window")
+        config = IdentConfig(model=str(model), smooth=int(smooth))
+        try:
+            result = identify_series(series, config)
+        except IdentDataError as exc:
+            raise ValueError(f"数据不满足辨识前提：{exc}") from None
+
+        payload = self._identify_payload(result, picked, requested, str(model), int(smooth))
+        with self._identify_lock:
+            self._last_identify = payload
+        return payload
+
+    def _identify_payload(
+        self,
+        result,
+        samples,
+        requested: Dict[str, Any],
+        model: str,
+        smooth: int,
+    ) -> Dict[str, Any]:
+        """把 ``IdentResult`` 翻成 API/界面共用的字典（不含逐点残差数组）。"""
+        status = str(result.status)
+        usable = status in ("ok", "low_confidence")
+        params = None
+        if usable and isinstance(result.params, dict):
+            params = {
+                "gain": result.params.get("gain"),
+                "tau1_s": result.params.get("tau1_s"),
+                "tau2_s": result.params.get("tau2_s"),
+                "delay_s": result.params.get("delay_s"),
+            }
+        residual = None
+        if result.residuals is not None and len(result.residuals):
+            values = [abs(float(r)) for r in result.residuals]
+            residual = {
+                "points": len(values),
+                "rmse": None if result.rmse is None else round(float(result.rmse), 6),
+                "max_abs": round(max(values), 6),
+            }
+        start_ms = int(samples[0].t_ms)
+        end_ms = int(samples[-1].t_ms)
+        return {
+            "available": True,
+            "source": "session",
+            "at": now_iso(),
+            "status": status,
+            "identifiable": usable,
+            "kind": result.kind,
+            "family": result.kind,
+            "params": params,
+            "confidence": {
+                "r2": None if result.r2 is None else round(float(result.r2), 6),
+                "rmse": None if result.rmse is None else round(float(result.rmse), 6),
+                "n": int(result.n),
+                "dt_s": round(float(result.dt_s), 6),
+                "smooth": int(result.smooth),
+            },
+            "residual": residual,
+            "window": {
+                "source": "telemetry",
+                "requested": requested,
+                "rows": len(samples),
+                "duration_s": round((end_ms - start_ms) / 1000.0, 3),
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+            },
+            "segment": result.segment,
+            "models_tried": result.models_tried,
+            "notes": list(result.notes),
+            "reason": result.reason,
+            "engine": {"model": model, "smooth": smooth},
+        }
+
+    @staticmethod
+    def _identify_from_drift(summary: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """漂移记录最后一条 -> 与 ``identify`` 同形的 ``identify`` 块。"""
+        latest = summary.get("latest")
+        if not isinstance(latest, dict):
+            return None
+        model = latest.get("model") if isinstance(latest.get("model"), dict) else latest
+        status = str(latest.get("status") or "")
+        usable = status in ("ok", "low_confidence")
+        params = None
+        if usable:
+            params = {
+                "gain": model.get("gain"),
+                "tau1_s": model.get("tau1_s"),
+                "tau2_s": model.get("tau2_s"),
+                "delay_s": model.get("delay_s"),
+            }
+        return {
+            "available": True,
+            "source": "drift",
+            "at": latest.get("recorded_at"),
+            "status": status or None,
+            "identifiable": usable,
+            "kind": model.get("family"),
+            "family": model.get("family"),
+            "params": params,
+            "confidence": {"r2": model.get("r2"), "rmse": model.get("rmse")},
+            "residual": None,
+            "window": {"source": "drift_record"},
+            "segment": None,
+            "models_tried": [],
+            "notes": [],
+            "reason": str(latest.get("reason") or ""),
+            "engine": {"model": "auto", "smooth": None},
+        }
 
     # ---- ApiRuntime：写入 -------------------------------------------------
     def write_pid(self, kp: float, ki: float, kd: float, sp: float) -> WriteOutcome:

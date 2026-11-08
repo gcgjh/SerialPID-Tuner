@@ -508,6 +508,13 @@ class MainWindow(QMainWindow):
         self._api_action.triggered.connect(self._toggle_api)
         tools_menu.addAction(self._api_action)
 
+        # card58：辨识结果的呈现位。与状态栏「对象模型」按钮走同一个 builder，
+        # 两处入口、一份实现（截图文案与测试都不用在两个地方对表）。
+        model_action = QAction("对象模型（辨识）…", self)
+        model_action.triggered.connect(self._show_model_report)
+        tools_menu.addAction(model_action)
+        self._model_action = model_action
+
         shortcut = QShortcut(
             QKeySequence(QKeySequence.StandardKey.HelpContents), self
         )
@@ -527,6 +534,17 @@ class MainWindow(QMainWindow):
         from .about_dialog import AboutDialog
 
         return AboutDialog(self)
+
+    def build_model_report_dialog(self):
+        """构造对象模型报告（不 exec）：状态栏按钮、菜单、测试共用这一处。"""
+        from .model_report import ModelReportDialog
+
+        return ModelReportDialog(self._api, self)
+
+    def _show_model_report(self) -> None:
+        dialog = self.build_model_report_dialog()
+        self._model_dialog = dialog
+        dialog.exec()
 
     def _show_help(self) -> None:
         dialog = self.build_help_dialog()
@@ -745,6 +763,15 @@ class MainWindow(QMainWindow):
         # 链路质量指示放在解析异常计数左边：先看"链路好不好"，再看"坏了多少帧"
         self.statusBar().addPermanentWidget(self._link_status)
         self.statusBar().addPermanentWidget(self._parse_stat)
+        # card58：对象模型的入口。放状态栏而不是顶部工具栏——它不是调参主流程
+        # 的一部分，但"你的对象长什么样"应该随时能点开看一眼。
+        self._model_btn = QPushButton("对象模型")
+        self._model_btn.setToolTip(
+            "辨识结果：模型参数 + R² / RMSE + 漂移历史。\n"
+            "「立即辨识」只读遥测做计算，不会给设备下发任何参数。"
+        )
+        self._model_btn.clicked.connect(self._show_model_report)
+        self.statusBar().addPermanentWidget(self._model_btn)
 
     def _log_min_height(self) -> int:
         """日志面板最小高度：足够显示 LOG_MIN_LINES 行 + 按钮行与边距。

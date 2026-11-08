@@ -217,6 +217,29 @@ curl.exe "http://127.0.0.1:8321/api/model?limit=10"
 - 文件里的坏行会被跳过，不影响其余记录；
 - 返回里不含绝对路径（避免泄露用户名目录）。
 
+### 7.1 `identify` 字段与手动触发（card58）
+
+回包里还多一个 `identify`：**最近一次辨识结果**，与上文漂移记录同形但更全（多了
+`confidence` / `residual` / `window` / `reason`）。取值顺序是"本进程里刚跑过的
+（界面「立即辨识」或 API 触发）优先，否则摊平漂移记录最后一条"；两者都没有就是
+`null`。这个字段让外部 AI 不必自己拼 `latest` 里的散字段，也能直接读到
+"这条结果是不是闭环、R² 多少、数据窗口多长"。
+
+想立刻算一次（不写设备、只读遥测）：
+
+```bash
+curl.exe -X POST "http://127.0.0.1:8321/api/model/identify" ^
+  -H "Content-Type: application/json" -d "{\"window_s\":120}"
+```
+
+- 窗口可以按秒（`window_s`，1–3600，默认 120）或按设备时间戳（`start_ms/end_ms`）；
+- 缓冲区里一段数据都没有 → `409`；区间内没样本 → `400`；运行时没接引擎 → `501`；
+- 判 `not_identifiable` 时**照常 200**，但 `params` 为 `null`——这是结论，不是错误；
+- 回包 `writes_device:false` 是契约：这个端点不下发任何帧，改参数仍走 `/api/pid`、`/api/sp`。
+
+`GET /api/model` 不会替你触发计算（轮询不该有副作用）；定时辨识仍然要人手动跑
+`tools/model_tracker.py --once`，默认不自动循环。
+
 ---
 
 ## 8. 数据窗口与激励
