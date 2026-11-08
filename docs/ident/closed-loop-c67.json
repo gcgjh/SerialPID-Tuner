@@ -1,0 +1,164 @@
+[
+  {
+    "case": "sim-step",
+    "grade": "experimental",
+    "improv": {
+      "direct_rmse": 0.33770069137917236,
+      "two_stage_rmse": 0.014644304458811529,
+      "rmse_reduction_pct": 95.66352547310339,
+      "direct_r2": 0.9862864733702471,
+      "two_stage_r2": 0.9999742312845263,
+      "gain_change_pct": -7.95783904425692,
+      "tau_eff_change_pct": -3.4482758620689653
+    },
+    "direct": {
+      "status": "low_confidence",
+      "kind": "SOPDT",
+      "gain": 1.0835422048242362,
+      "tau1_s": 11.643471246160011,
+      "tau2_s": 48.43879236661485,
+      "delay_s": 0.0,
+      "tau_eff_s": 58.0,
+      "r2": 0.9862864733702471,
+      "rmse": 0.33770069137917236,
+      "n": 863,
+      "reason": ""
+    },
+    "stage2": {
+      "status": "low_confidence",
+      "kind": "SOPDT",
+      "gain": 0.9973156601877309,
+      "tau1_s": 10.296645009010579,
+      "tau2_s": 46.93154252089979,
+      "delay_s": 0.0,
+      "tau_eff_s": 56.0,
+      "r2": 0.9999742312845263,
+      "rmse": 0.014644304458811529,
+      "n": 863,
+      "reason": ""
+    },
+    "truth": {
+      "gain": 1.0,
+      "tau_eff_s": 57.0
+    }
+  },
+  {
+    "case": "sim-daily-no-step",
+    "grade": "experimental",
+    "improv": {
+      "direct_rmse": 1.2798392798282396,
+      "two_stage_rmse": 0.18598258561457662,
+      "rmse_reduction_pct": 85.46828585855432,
+      "direct_r2": 0.2810055541557148,
+      "two_stage_r2": 0.9848858790463029
+    },
+    "direct": {
+      "status": "not_identifiable",
+      "kind": null,
+      "gain": null,
+      "tau1_s": null,
+      "tau2_s": null,
+      "delay_s": null,
+      "tau_eff_s": null,
+      "r2": 0.2810055541557148,
+      "rmse": 1.2798392798282396,
+      "n": 800,
+      "reason": "闭环数据没有阶跃激励，PV 被 PID 压在设定值附近，OUT 与 PV 的相关性只反映闭环（R²=0.281）；开环增益/时间常数不可信，不硬给参数"
+    },
+    "stage2": {
+      "status": "low_confidence",
+      "kind": "FOPDT",
+      "gain": 1.2486890450141122,
+      "tau1_s": 71.97148902977403,
+      "tau2_s": 0.0,
+      "delay_s": 0.0,
+      "tau_eff_s": 71.0,
+      "r2": 0.9848858790463029,
+      "rmse": 0.18598258561457662,
+      "n": 800,
+      "reason": ""
+    },
+    "truth": {
+      "gain": 1.0,
+      "tau_eff_s": 57.0
+    }
+  },
+  {
+    "case": "real-878/recorded-assumption",
+    "grade": "low_confidence",
+    "improv": {
+      "direct_rmse": 0.06402787326193797,
+      "two_stage_rmse": 0.17199599076370942,
+      "rmse_reduction_pct": -168.62674332485474,
+      "direct_r2": 0.925425558967614,
+      "two_stage_r2": 0.4636400428904516,
+      "gain_change_pct": -49.991355048603474,
+      "tau_eff_change_pct": -20.946156240273886
+    },
+    "direct": {
+      "status": "low_confidence",
+      "kind": "FOPDT",
+      "gain": 0.19327424342479627,
+      "tau1_s": 142.00533736687566,
+      "tau2_s": 0.0,
+      "delay_s": 45.35599999999431,
+      "tau_eff_s": 186.35399999997662,
+      "r2": 0.925425558967614,
+      "rmse": 0.06402787326193797,
+      "n": 892,
+      "reason": ""
+    },
+    "stage2": {
+      "status": "low_confidence",
+      "kind": "FOPDT",
+      "gain": 0.0966538301768042,
+      "tau1_s": 102.02685971967865,
+      "tau2_s": 0.0,
+      "delay_s": 45.35599999999431,
+      "tau_eff_s": 147.31999999998152,
+      "r2": 0.4636400428904516,
+      "rmse": 0.17199599076370942,
+      "n": 892,
+      "reason": ""
+    }
+  },
+  {
+    "case": "real-878/output-match-sensitivity",
+    "grade": "low_confidence",
+    "improv": {
+      "direct_rmse": 0.06402787326193797,
+      "two_stage_rmse": 0.16421289805727277,
+      "rmse_reduction_pct": -156.4709550565235,
+      "direct_r2": 0.925425558967614,
+      "two_stage_r2": 0.5110840207929939,
+      "gain_change_pct": -49.991355048603474,
+      "tau_eff_change_pct": -17.833800186741364
+    },
+    "direct": {
+      "status": "low_confidence",
+      "kind": "FOPDT",
+      "gain": 0.19327424342479627,
+      "tau1_s": 142.00533736687566,
+      "tau2_s": 0.0,
+      "delay_s": 45.35599999999431,
+      "tau_eff_s": 186.35399999997662,
+      "r2": 0.925425558967614,
+      "rmse": 0.06402787326193797,
+      "n": 892,
+      "reason": ""
+    },
+    "stage2": {
+      "status": "low_confidence",
+      "kind": "FOPDT",
+      "gain": 0.0966538301768042,
+      "tau1_s": 107.85073171083123,
+      "tau2_s": 0.0,
+      "delay_s": 45.35599999999431,
+      "tau_eff_s": 153.1199999999808,
+      "r2": 0.5110840207929939,
+      "rmse": 0.16421289805727277,
+      "n": 892,
+      "reason": ""
+    }
+  }
+]

@@ -1,11 +1,12 @@
-# 系统辨识：从遥测数据反推对象模型（0.2.3 · 卡 51 / 卡 62）
+# 系统辨识：从遥测数据反推对象模型（0.2.3 · 卡 51 / 卡 62 / 卡 67）
 
 > 调参工具回答"这组参数好不好"，辨识引擎回答"**你的对象本身是什么**"。
 > 有了模型，换参数前可以先在模型上仿真预判；`docs/BUGS.md` 的 B-06（参数随工况漂移）
 > 从"从未建模"变成"可以测量的一条曲线"；IMC / Lambda 等整定方法也有了输入。
 
 代码：`pc/serialpid/ident/`（纯算法，**不依赖 Qt**，只依赖 numpy，**不引 scipy**）。
-用例：`pc/tests/test_ident.py`（21 项）。真机导出：`docs/ident/`。
+用例：`pc/tests/test_ident.py`（32 项）、`pc/tests/test_ident_two_stage.py`（14 项）。
+真机导出：`docs/ident/`。
 
 ## 一、模型与参数
 
@@ -123,6 +124,79 @@ SP 25 → 30 → 61.58 → 81.58，约 20 s），**不是真机**。
 
 闭环降级是硬规则：反馈下 u 与 y 互相解释，拟合优度再高也只算实验性。
 
+## 四·补、闭环两步辨识（卡 67，实验性）
+
+> 代码：`pc/serialpid/ident/two_stage.py`；用例：`pc/tests/test_ident_two_stage.py`
+> （14 项）；三组对照：`docs/ident/closed-loop-c67.md`。
+> **本能力不替换卡 51 / 卡 62 的直接法**：它是闭环日常数据上的补充，`validated`
+> 仍然只留给显式开环（OUT）阶跃。
+
+### 方法
+
+1. **第一步 · 参考轨迹**：按 `mcu/Src/pid_calc.c::pid_update_dt` 的语义，用已知
+   PID 参数从 `SP / PV` 重建控制器输出 `u_ref`（位置式/增量式、微分先行、
+   可选一阶低通、积分分离、输出限幅、`i_clamp` 冻结积分）。把 `u_ref` 当输入
+   喂现有 `identify_series`，得到第一步模型。
+2. **第二步 · 闭环一致性细化**：以第一步模型为种子，在 `bound`（默认 ±50%）
+   内用“候选对象 + 同一 PID”做闭环仿真，拿仿真 PV 与实测 PV 的残差细化
+   增益、τ1、τ2。延迟固定为第一步的值——闭环下延迟与 τ 强相关，放开会漂到
+   另一个等效解（原型里从 0 漂到 2 s，已验证）。
+3. **为什么第一步单独没有收益**：PID 参数精确时 `u_ref` 与实测 `OUT` 逐点相等，
+   第一步等价于直接法（用例 `test_stage1_is_audit_trace_not_second_estimator`
+   锁住 `stage1.params == direct.params`）。第一步是审计轨迹，真正消掉反馈偏差的
+   是第二步的闭环一致性。
+4. **网格口径**：第二步在完整序列上跑闭环仿真（保留 t=0 起的隐藏状态），但
+   RMSE / R² 只落在直接法同一 Segment 的同一批 `IdentConfig.fit_points` 抽稀下标
+   （878 s → 892 点；模拟器 (a) → 863 点），不再拿 892 点与 15148 点直接比。
+
+### 三级标签（判据成文，不混语义）
+
+| grade | 判据（全部满足） | 允许的说法 |
+| --- | --- | --- |
+| `validated` | 直接法 `ok` + `segment.source=out_step` + 非闭环 + 两步 R²≥0.97 + 直接 R²≥0.97 + 增益差 ≤20% | 验证级；**闭环数据永不进入** |
+| `experimental` | 闭环数据；两步 R²≥0.85 且 RMSE 比直接法降 ≥2%（直接法不可辨识时以两步 R²≥0.85 放行，并在 `reason` 写明） | 实验性可用；**不是开环精度**，不能直接算 Kp/Ki |
+| `low_confidence` | 闭环数据；两步 R² 0.45–0.85，或 RMSE 降幅 <2%，或检测到 PID 参数变化嫌疑 | 只作趋势参考 |
+| `not_identifiable` | 行数不足 / 两步 R²<0.45 | 不硬给参数 |
+
+`low_confidence` 的门槛没有因为本卡放松：878 s 真机日常仍是 `low_confidence`。
+
+### 三组对照（同一引擎、同一网格）
+
+| 组 | 数据 | 直接法 | 两步法 | 结论 |
+| --- | --- | --- | --- | --- |
+| (a) 模拟器闭环真值 | SP 32→40 @300 s，1800 点，真值 K=1 / τ1=12 / τ2=45 / τ_eff≈57 s | SOPDT K=1.0835、τ_eff=58.0 s、R²=0.9863、RMSE=0.3377 | SOPDT K=0.9973、τ_eff=56.0 s、R²=0.99997、RMSE=0.0146 | **降 95.7%**；`experimental` |
+| (a2) 模拟器日常无 SP 阶跃 | SP 恒 32，PV 从 20 起步，2400 点 | `not_identifiable`（R²=0.281）；无参数 | FOPDT K=1.2487、τ_eff=71.0 s、R²=0.9849、RMSE=0.1860 | 降 85.5%；`experimental`；初始偏差本身就是闭环激励 |
+| (b) 真机 878 s（原 `123.csv`） | `docs/telemetry/2026-11-07/Ki015_878s.csv`，SP 恒 32，PV 方差 0.234 | FOPDT K=0.1933 / τ1=142.0 s / D=45.4 s / R²=0.9254 / RMSE=0.0640 | PID 假设 2.0/0.15/0.1：K=0.0967、τ1=102.0 s、R²=0.4636、RMSE=0.1720；假设 3.15/0.148/0.01：K=0.0967、τ1=107.9 s、R²=0.5111、RMSE=0.1642 | **未改善、降幅为负**；仍 `low_confidence`，不升级 |
+| (c) 真机阶跃（卡 66） | 库内无数据 | — | — | **未完成**；不拿 TCP 模拟器数据冒充真机 |
+
+(a) 的鲁棒性矩阵（同结构、delay 拍数 × noise）六组全部 `experimental`，降幅
+38.6–95.7%；带噪声/延迟时 K 仍落在 0.997–1.041，τ_eff 56–69 s。用例见
+`test_two_stage_with_noise_and_delay_still_improves`。
+
+### 什么时候能信它
+
+1. **PID 参数准确**：第一步必须用现场真实参数（`/api/status` 或人工记录）。
+   878 s 这轮只记录了 Ki=0.15，Kp/Kd 无书面记录；报告中的 2.0/0.15/0.1 是
+   `docs/bringup.md` 首联值假设，3.15/0.148/0.01 是“u_ref 与实测 OUT 匹配”
+   扫描的敏感性值，**都不能当仓库结论引用**。
+2. **有可辨识激励**：SP 有变化，或像 (a2) 一样有足够大的初始偏差；恒 SP、
+   PV 方差接近噪声时两步法会把扰动当动态（878 s 的反例）。
+3. **两步法自洽**：R²≥0.85 且相对直接法 RMSE 降 ≥2%，才给 `experimental`；
+   只看 R² 不看降幅会把“换了个等效解”当改善。
+4. **窗口内 PID 没变**：`detect_pid_changes()` 用 `u_ref` 与实测 OUT 的滑窗
+   残差持续跳变检测参数/工作点变化；检出后 `closed_loop_identify` 会强制
+   降回 `low_confidence`。`split_series_at_changes()` 可按变化点切窗，当前
+   **不自动分段**，需要调用方切窗后逐段重跑。
+5. **用途边界**：`experimental` 可用于看趋势、做仿真预判、判断“对象大概多重”，
+   **不能**直接拿去算 Kp/Ki，也不能替代卡 66 的真机阶跃考卷。
+
+### 与开环辨识的关系
+
+- 开环 OUT 阶跃仍是最高等级：`validated` 只从 `out_step` 产生；
+- 闭环 SP 阶跃是“闭环等效对象”，最多 `experimental`；
+- 无阶跃日常数据：直接法 `low_confidence`；两步法在激励足够时可到
+  `experimental`，激励不足时仍是 `low_confidence`。
+
 ## 五、自验证：模拟器真值 = 考卷答案
 
 五组参数直接取自 `serialpid.sim.plant`（快对象 / 慢对象 / 大延迟 / 带噪声 / 粗糙量化），
@@ -204,6 +278,21 @@ if result.status != "not_identifiable":
 `IdentConfig` 可调：`model(auto/fopdt/sopdt)`、`smooth`、`min_step`、`max_delay_steps`、
 `step_signal(auto/sp/out)`、`allow_closed_loop`、`fit_points`。
 
+卡 67 闭环两步法（实验性；需要已知 PID 参数）：
+
+```python
+from serialpid.ident import closed_loop_identify
+
+result = closed_loop_identify(
+    series,
+    {"kp": 2.0, "ki": 0.15, "kd": 0.1},   # 现场真实参数，不要用文档假设
+    bound=0.5,
+)
+print(result.grade, result.summary())
+print(result.pid_changes)                 # 中途 PID 变化点；有则先切窗
+```
+
+
 ## 八、已知限制（写在代码与结果里，不藏在文档外）
 
 1. **闭环偏差**：SP 阶跃 / 日常数据都在 PID 环内，u 与 y 相关；结果最高只给低置信。
@@ -222,6 +311,16 @@ if result.status != "not_identifiable":
    K 与 τ 都不能直接当开环参数；报告固定带局限标注。
 9. **响应截断不判**：数据导出在阶跃后不久就结束，或 600 s 最长窗内仍未进入稳态带，
    分别标 `truncated` / “达到最长观察窗”，不给参数或只给趋势参考。
+10. **两步法依赖 PID 参数**：Kp/Ki/Kd 记录缺失或中途变更时，第一步的 `u_ref`
+    就错；本卡能检测“中途变化”（`detect_pid_changes`）并强制降级，但**不自动
+    分段**，需要按变化点切窗重跑。878 s 这轮 Kp/Kd 无书面记录，报告中的参数
+    是假设/敏感性值，不是结论。
+11. **低激励不能靠算法救**：SP 恒定、PV 方差接近噪声时（878 s：PV 方差 0.234），
+    两步法仍可能比直接法差；这是闭环辨识理论里“参考信号持续激励”的前提，
+    不靠放开 `bound` 或放松 `low_confidence` 门槛解决。
+12. **网格陷阱**：直接法自报的 RMSE 是 `fit_points` 抽稀网格上的值；两步法在完整
+    序列上仿真（保留 t=0 起的隐藏状态），但残差只落在直接法同一 Segment 的同一批
+    抽稀下标，否则 892 点与 15148 点的 RMSE 不可比。报告已按同网格重算。
 
 ## 九、验收对照（卡 51 §五 + 卡 62 §五）
 
@@ -248,3 +347,16 @@ if result.status != "not_identifiable":
 | 报告带闭环局限 | `test_demo_report_contains_closed_loop_limit`；每份 Markdown 首部固定标注 |
 | 拟合核心未改 | 卡 51 五组真值用例仍全过；`fit.py` 仅放宽基线分支到“任何带 step_index 的段” |
 | 真机 SP 阶跃正样本 | **未完成**：库内无真机 SP 阶跃数据（`123.csv` 不存在，归档 878 s SP 恒 32） |
+
+### 卡 67 追加验收
+
+| 验收项 | 证据 |
+| --- | --- |
+| 两步法实现（控制器重建 + 拟合） | `pc/serialpid/ident/two_stage.py`；`reconstruct_controller_output` 与 `pid_update_dt` 同源；`test_reconstructed_output_matches_simulated_pid` 逐点 maxdiff <1e-9 |
+| 模拟器闭环误差显著小于直接法 | §四·补 (a)：RMSE 0.3377 → 0.0146，降 95.7%；`test_two_stage_beats_direct_on_simulated_closed_loop` 断言 <0.5× 直接法、降幅 >50%、K 误差 <0.05、τ_eff 误差 <3 s |
+| 三组对照报告齐 | `docs/ident/closed-loop-c67.md` / `.json`：模拟器真值、模拟器日常无阶跃、真机 878 s；卡 66 真机阶跃如实登记 **未完成** |
+| 三级标签语义不变、判据成文 | §四·补表 + `_grade()`；`test_closed_loop_is_not_self_validated` 锁“闭环不 validated”；`low_confidence` 门槛未放松（878 s 仍低置信） |
+| 参数变化检测 | `detect_pid_changes` / `split_series_at_changes` + `test_pid_change_is_detected_and_split`；检出后强制降级，但**不自动分段**（限制 §八.10） |
+| RMSE 同网格 | 直接法在 `fit_points` 抽稀网格上；两步法在完整序列上仿真、只落到直接法同一 Segment 的同一批抽稀下标；878 s 两边同为 892 点，模拟器 (a) 同为 863 点 |
+| 标注实验性 | 模块 docstring、报告首部、`ClosedLoopResult.notes` 与文档均写明“不是开环精度” |
+| 全量测试不回归 | `python -m pytest tests -q`（`pc` 目录）：951 passed / 6 skipped / 52 subtests；本卡新增 14 项全过 |
