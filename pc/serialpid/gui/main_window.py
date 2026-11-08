@@ -417,6 +417,9 @@ class MainWindow(QMainWindow):
         # 等界面装配完再按 config.json 的 http_api 段拉起。
         self._api = ApiBridge(self)
         self._api_port = 0
+        # 卡68：IMC 页签的"用最近辨识结果"要读运行期的辨识缓存，而不是构造期
+        # 对象（ZnPanel 在 ApiBridge 之前建），所以这里注入回调。
+        self._zn.set_ident_provider(self._api.last_identify)
         # 最近一次 PONG 的固件版本（/api/status 用；PONG 每秒一次，没必要进日志）
         self._fw_ver: int | None = None
 

@@ -13,7 +13,7 @@ PC 上位机与内置模拟器可用；**ESP32 是当前唯一跑通的真机路
 
 | 项 | 值 |
 | --- | --- |
-| PC 回归 | **902 passed / 6 skipped / 52 subtests**（卡63 复跑，退出码 0，162.50 s；含卡51 辨识 21 例、卡52 模型跟踪 17 例、卡53 安全套件 **146 例**（卡58 加"面 8"辨识端点）、卡58 辨识集成链路 14 例、卡55 fw_ver 守护 1 例、卡63 真机确认向导 **26 例**，以及并行落盘的固件一致性用例） |
+| PC 回归 | **926 passed / 6 skipped / 52 subtests / 退出码 0**（卡68 复跑，164.24 s，**干净 worktree**：HEAD `ee5e479`（卡62）+ 仅卡68 的改动 → 无回归；本卡新增 IMC 算法 15 例 + IMC 面板 9 例，净增 24 例）。带并行在途改动的工作区同一时刻跑出 935 passed / **1 failed** / 160.71 s，那 1 例 `test_fake_mcu_thin::test_tcp_entry_returns_same_pong_bytes` 的字节差异落在 PONG 状态位，由在途 B-01（`sim/engine.py` 新增 IDLE）引起，**非卡68 引入**，干净树上不存在 |
 | 版本来源 | `pc/serialpid/__init__.py` = `0.2.3`，三处已对齐（包 / `scripts/version_info.txt` / README） |
 | 开放缺陷 | B 类 **5** 条、P 类 **5** 条；无高危、无中危（B-13/B-21/B-23 观察中，不计开放；B-21 与 B-20 非同源；B-22 已由卡61 修复） |
 | 真机 | ESP32：PONG / PID_ACK / 50.00 ms 遥测 / NVS 跨复位全部实测；H750：仅 SWD 烧录与一次遥测，八步未完整跑通 |
@@ -52,7 +52,11 @@ PC 上位机与内置模拟器可用；**ESP32 是当前唯一跑通的真机路
 3. 修 B-07 / B-05 剩余体验项：命令级 ACK 超时、事件日志落盘与多曲线显隐；B-11 模拟器量程已由卡57 收口，不再列入。
 4. 8 h 档不再续跑；如需新的长稳结论，另起一轮完整 8 h，不以本次中断样本冒充。
 5. 若要"先辨识再整定"：在阶跃面板跑一次 SP 阶跃（`STEP_START`），用
-   `python -m serialpid.ident` 出 FOPDT/SOPDT 模型，再按 IMC / Lambda 算初值；
+   `python -m serialpid.ident` 出 FOPDT/SOPDT 模型，再按 IMC / Lambda 算初值。
+   **卡68 已落地**：Z-N 面板第三个页签「模型基 · IMC」支持手填 / 一键带入最近辨识结果 /
+   定性模型三种输入，λ 快中慢三档，带置信标注与延迟 ±50% 区间，并与同一模型的 Z-N
+   建议并排对比；只到"建议"，不自动下发。模拟器实测见 `docs/IMC_TUNING.md`
+   （真机未验证，现场无传感器/执行器）。
    日常闭环数据只会得到 `low_confidence` 或 `not_identifiable`，不要硬用。
    口径见 `docs/IDENTIFICATION.md`。
 

@@ -1,19 +1,22 @@
-"""Ziegler-Nichols 自整定辅助面板（纯 PC 侧计算，不改动 MCU）。
+"""Ziegler-Nichols / IMC 自整定辅助面板（纯 PC 侧计算，不改动 MCU）。
 
-面板只做两件事：
+面板只做三件事：
 1. 录入临界增益/周期（闭环法）或对象 K/L/T（开环反应曲线法），按经典
    Z-N 公式算出 P / PI / PID 三组 Kp/Ki/Kd；
-2. 把用户选中的一组参数经 ``applied`` 信号抛给主窗口，由链路层通过
+2. 模型基（IMC / λ）：手填 K/τ/L，或一键带入最近一次辨识结果 / 定性模型，
+   按 IMC 公式算一组参数，并与同一模型的 Z-N 开环建议并排对比；
+3. 把用户选中的一组参数经 ``applied`` 信号抛给主窗口，由链路层通过
    既有 ``PID_SET`` 帧下发。面板本身不打开串口、不碰固件。
 
-公式文案唯一来源是本文件的 ``CLOSED_FORMULAS`` / ``OPEN_FORMULAS``：
-每个控制律一行（长表达式另起一行），参数名与数值分开写，不使用连除式；
-系数与 ``zn_tuning.py`` 逐项对应，并由 ``tests/test_zn_panel.py`` 交叉核对。
+公式文案唯一来源是本文件的 ``CLOSED_FORMULAS`` / ``OPEN_FORMULAS`` /
+``IMC_FORMULA_LINES``：每个控制律一行（长表达式另起一行），参数名与数值
+分开写，不使用连除式；系数与 ``zn_tuning.py`` / ``imc_tuning.py`` 逐项对应，
+并由 ``tests/test_zn_panel.py`` / ``tests/test_imc_tuning.py`` 交叉核对。
 """
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont
@@ -33,8 +36,29 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..imc_tuning import (
+    DEFAULT_FORM,
+    DEFAULT_LEVEL,
+    FORMULA_LINES,
+    FORMS,
+    LAMBDA_LEVELS,
+    ModelSpec,
+    confidence_label,
+    imc_pid,
+    lam_for,
+    model_from_ident,
+    qualitative_model,
+    sensitivity,
+    sensitivity_text,
+)
 from ..zn_tuning import ZNParams, zn_closed_loop, zn_open_loop
 from .theme import COLORS
+
+#: IMC 公式文案（系数与 ``imc_tuning.FORMULA_LINES`` 同一份，不另抄一遍）
+IMC_FORMULAS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("SIMC", FORMULA_LINES["simc"] + ("λ = 档位 × τ（快 1 / 中 2 / 慢 3 倍）",)),
+    ("RIVERA", FORMULA_LINES["rivera"]),
+)
 
 #: 闭环临界振荡法公式：(控制律, 公式行…)。系数与 zn_tuning.zn_closed_loop 一致。
 #: 一行只写一个量，比例系数与积分时间分开放，避免"0.45Ku/Tu÷1.2"这种连除式。
@@ -108,6 +132,7 @@ def _build_formula_label(
     formulas: Sequence[Tuple[str, Tuple[str, ...]]],
     intro: str,
     conversion: str,
+    name: str = "zn_formula",
 ) -> QLabel:
     """公式区：一段可换行纯文本，每个控制律一块，每行只写一个量。
 
@@ -118,7 +143,7 @@ def _build_formula_label(
     label = _WrappedLabel("\n".join(formula_lines(formulas, intro, conversion)))
     label.setTextFormat(Qt.PlainText)
     label.setWordWrap(True)
-    label.setObjectName("zn_formula")
+    label.setObjectName(name)
     label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
     label.setStyleSheet(f"color: {COLORS['muted']};")
     policy = label.sizePolicy()
@@ -128,7 +153,7 @@ def _build_formula_label(
 
 
 class ZnPanel(QWidget):
-    """Z-N 整定面板。``applied(Kp, Ki, Kd)`` 信号在点击下发时触发。"""
+    """Z-N / IMC 整定面板。``applied(Kp, Ki, Kd)`` 信号在点击下发时触发。"""
 
     applied = Signal(float, float, float)
 
@@ -136,13 +161,22 @@ class ZnPanel(QWidget):
         super().__init__(parent)
         self._last_closed: Dict[str, ZNParams] = {}
         self._last_open: Dict[str, ZNParams] = {}
+        #: IMC 页签：最近一次算出的参数（下发用）
+        self._imc_result: Optional[object] = None
+        #: 当前模型来源（manual / ok / low_confidence），决定标注文字
+        self._imc_status = "manual"
+        self._imc_source = "手动输入"
+        #: 最近辨识结果的读取入口（由主窗口注入，见 main_window 的 set_ident_provider）
+        self._ident_provider: Optional[Callable[[], Optional[Dict]]] = None
 
         tabs = QTabWidget()
         tabs.addTab(self._build_closed_tab(), "闭环 · 临界振荡法")
         tabs.addTab(self._build_open_tab(), "开环 · 反应曲线法")
+        tabs.addTab(self._build_imc_tab(), "模型基 · IMC")
 
         root = QVBoxLayout(self)
         root.addWidget(tabs)
+        self._tabs = tabs
 
     # -- 闭环临界振荡法 ----------------------------------------------------- #
 
@@ -254,8 +288,208 @@ class ZnPanel(QWidget):
         self._open_stack.setCurrentIndex(1)
         self._highlight(self._open_table, self._last_open, self._open_mode.currentText())
 
-    # -- 结果区：未计算提示 ↔ 结果表格 -------------------------------------- #
+    # -- 模型基整定（IMC / λ） ---------------------------------------------- #
 
+    def set_ident_provider(self, provider: Callable[[], Optional[Dict]]) -> None:
+        """注入"读最近一次辨识结果"的入口（主窗口传 ``ApiBridge.last_identify``）。
+
+        用运行期回调而不是构造期对象：``ZnPanel`` 在 ``ApiBridge`` 之前构造，
+        直接持有对象会拿到 None 并且永远不知道它后来被创建了。
+        """
+        self._ident_provider = provider
+
+    def _build_imc_tab(self) -> QWidget:
+        page = QWidget()
+        form = QFormLayout()
+        self._imc_k = _make_spin(0.001, 100000.0, 0.193, 0.01, "K")
+        self._imc_tau = _make_spin(0.001, 100000.0, 142.0, 5.0, "s")
+        self._imc_l = _make_spin(0.0, 10000.0, 45.0, 1.0, "s")
+        form.addRow("对象增益 K", self._imc_k)
+        # τ 与 L 放一行：三个输入挤成三行会把面板最小高度顶上去（340 px 窄栏里
+        # 每多一行就是一次滚动），两个自解释的输入框并排仍能读清。
+        tau_l_row = QHBoxLayout()
+        tau_l_row.addWidget(QLabel("τ"))
+        tau_l_row.addWidget(self._imc_tau)
+        tau_l_row.addWidget(QLabel("L"))
+        tau_l_row.addWidget(self._imc_l)
+        form.addRow("时间常数 / 纯滞后", tau_l_row)
+
+        # 输入来源三选一：手填（默认）/ 最近辨识结果 / 定性模型
+        from_ident = QPushButton("用最近辨识结果")
+        from_ident.setToolTip("读本进程最近一次辨识结果；低置信模型会自动标注")
+        from_ident.clicked.connect(self._on_imc_from_ident)
+        from_qual = QPushButton("用定性模型")
+        from_qual.setToolTip("真机定性模型（K=0.193 / τ=142 s / L=45 s，低置信）")
+        from_qual.clicked.connect(self._on_imc_qualitative)
+        source_row = QHBoxLayout()
+        source_row.addWidget(from_ident)
+        source_row.addWidget(from_qual)
+
+        self._imc_note = _WrappedLabel("手动输入：未经辨识验证，参数只作参考")
+        self._imc_note.setWordWrap(True)
+        self._imc_note.setObjectName("imc_confidence")
+        self._imc_note.setStyleSheet(f"color: {COLORS['warn']};")
+
+        combo_row = QHBoxLayout()
+        self._imc_level = QComboBox()
+        for name, ratio in LAMBDA_LEVELS.items():
+            self._imc_level.addItem(f"{name}（λ = {ratio:g} × τ）", name)
+        self._imc_level.setCurrentIndex(list(LAMBDA_LEVELS).index(DEFAULT_LEVEL))
+        self._imc_level.setToolTip("λ 越大越保守：快 = 1 × τ，中 = 2 × τ，慢 = 3 × τ")
+        self._imc_form = QComboBox()
+        self._imc_form.addItem("SIMC · 无微分", "simc")
+        self._imc_form.addItem("Rivera · 带微分", "rivera")
+        self._imc_form.setCurrentIndex(list(FORMS).index(DEFAULT_FORM))
+        combo_row.addWidget(QLabel("响应档位"))
+        combo_row.addWidget(self._imc_level)
+        combo_row.addWidget(self._imc_form)
+
+        calc = QPushButton("计算 IMC 参数")
+        calc.clicked.connect(self._on_imc_calc)
+        send = QPushButton("下发 IMC 参数")
+        send.clicked.connect(self._send_imc)
+        action_row = QHBoxLayout()
+        action_row.addWidget(calc)
+        action_row.addWidget(send)
+
+        self._imc_table = QTableWidget(2, 6)
+        self._imc_table.setHorizontalHeaderLabels(
+            ["方案", "Kp", "Ki", "Kd", "Ti (s)", "Td (s)"]
+        )
+        self._imc_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self._imc_table.horizontalHeader().setStretchLastSection(True)
+        # 结果表只有两行：把最小高度压到"表头 + 两行"，别让 340 px 窄栏为了
+        # 一张空表预留一大块高度（空间够时 sizeHint 仍按内容给）。
+        self._imc_table.setMinimumHeight(52)
+        self._imc_stack = self._make_result_area(self._imc_table)
+
+        # 敏感度区间只在算完之后才有内容：初始隐藏，避免空占一行高度
+        self._imc_sens = _WrappedLabel("")
+        self._imc_sens.setWordWrap(True)
+        self._imc_sens.setObjectName("imc_sensitivity")
+        self._imc_sens.setStyleSheet(f"color: {COLORS['muted']};")
+        self._imc_sens.setVisible(False)
+
+        formulas = _build_formula_label(
+            IMC_FORMULAS,
+            "模型基整定按对象模型 K / τ / L 与期望闭环速度 λ 换参数，λ 越小越激进。",
+            GAIN_CONVERSION,
+            name="imc_formula",
+        )
+
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(4, 6, 4, 6)
+        lay.addLayout(form)
+        lay.addLayout(source_row)
+        lay.addWidget(self._imc_note)
+        lay.addLayout(combo_row)
+        lay.addLayout(action_row)
+        lay.addWidget(self._imc_stack)
+        lay.addWidget(self._imc_sens)
+        lay.addWidget(formulas)
+        lay.addStretch(1)
+        return page
+
+    def _apply_imc_model(self, model: ModelSpec, note: str, color: str) -> None:
+        """把模型填进输入框并写清来源与置信（不静默替换已有值不报来路）。"""
+        self._imc_k.setValue(max(model.k, self._imc_k.minimum()))
+        self._imc_tau.setValue(max(model.tau, self._imc_tau.minimum()))
+        self._imc_l.setValue(max(model.delay, self._imc_l.minimum()))
+        self._imc_status = model.status
+        self._imc_source = model.source
+        self._imc_note.setText(note)
+        self._imc_note.setStyleSheet(f"color: {color};")
+
+    def _on_imc_from_ident(self) -> None:
+        block = None
+        if self._ident_provider is not None:
+            try:
+                block = self._ident_provider()
+            except Exception as exc:  # noqa: BLE001 - 读缓存失败不该炸开界面
+                self._imc_note.setText(f"读最近辨识结果失败：{exc}")
+                self._imc_note.setStyleSheet(f"color: {COLORS['err']};")
+                return
+        if not block:
+            self._imc_note.setText(
+                "还没有辨识结果：先连上跑一段遥测，在「对象模型」里点「立即辨识」，再回来点这里"
+            )
+            self._imc_note.setStyleSheet(f"color: {COLORS['warn']};")
+            return
+        try:
+            model = model_from_ident(block)
+        except ValueError as exc:
+            # 拒绝给数：表与敏感度都收回空态，别留下上一轮的旧数字
+            self._imc_result = None
+            self._imc_stack.setCurrentIndex(0)
+            self._imc_sens.setVisible(False)
+            self._imc_note.setText(str(exc))
+            self._imc_note.setStyleSheet(f"color: {COLORS['err']};")
+            return
+
+        label = confidence_label(model.status)
+        color = COLORS["ok"] if model.status == "ok" else COLORS["warn"]
+        note = f"{label} · 来源：{model.source}"
+        if model.notes:
+            note += f"\n{model.notes[0]}"
+        self._apply_imc_model(model, note, color)
+        self._on_imc_calc()
+
+    def _on_imc_qualitative(self) -> None:
+        model = qualitative_model()
+        self._apply_imc_model(
+            model,
+            f"{confidence_label(model.status)} · 真机定性模型 K=0.193 / τ=142 s / L=45 s"
+            "（878 s 数据实验性拟合，只能看方向，别照抄）",
+            COLORS["warn"],
+        )
+        self._on_imc_calc()
+
+    def _on_imc_calc(self) -> None:
+        level = str(self._imc_level.currentData() or DEFAULT_LEVEL)
+        form = str(self._imc_form.currentData() or DEFAULT_FORM)
+        k, tau, delay = self._imc_k.value(), self._imc_tau.value(), self._imc_l.value()
+        try:
+            lam = lam_for(tau, level)
+            params = imc_pid(k, tau, delay, lam, form)
+            sens = sensitivity(k, tau, delay, lam, form)
+        except ValueError as exc:
+            QMessageBox.warning(self, "输入无效", str(exc))
+            return
+
+        self._imc_result = params
+        cells = ["IMC", f"{params.kp:.4g}", f"{params.ki:.4g}", f"{params.kd:.4g}",
+                 f"{params.ti:.4g}", f"{params.td:.4g}"]
+        for col, text in enumerate(cells):
+            self._imc_table.setItem(0, col, QTableWidgetItem(text))
+
+        # 对比行：同一模型的 Z-N 开环法（T 取 τ），看激进 vs 保守
+        zn_cells = ["Z-N 开环 PID", "—", "—", "—", "—", "—"]
+        if delay > 0:
+            zn = zn_open_loop(k, delay, tau)["PID"]
+            zn_cells = ["Z-N 开环 PID", f"{zn.kp:.4g}", f"{zn.ki:.4g}", f"{zn.kd:.4g}",
+                        "—" if zn.ti is None else f"{zn.ti:.4g}",
+                        "—" if zn.td is None else f"{zn.td:.4g}"]
+        for col, text in enumerate(zn_cells):
+            self._imc_table.setItem(1, col, QTableWidgetItem(text))
+
+        self._imc_stack.setCurrentIndex(1)
+        self._imc_sens.setText(
+            f"λ = {lam:.4g} s；{sensitivity_text(sens)}"
+            + ("" if delay > 0 else "；L = 0 时 Z-N 开环法不适用，对比行留空")
+        )
+        self._imc_sens.setVisible(True)
+        if self._imc_status == "manual":
+            self._imc_note.setText("手动输入：未经辨识验证，参数只作参考")
+            self._imc_note.setStyleSheet(f"color: {COLORS['warn']};")
+
+    def _send_imc(self) -> None:
+        if self._imc_result is None:
+            QMessageBox.information(self, "提示", "请先计算 IMC 参数，再下发。")
+            return
+        p = self._imc_result
+        self.applied.emit(p.kp, p.ki, p.kd)
+
+    # -- 结果区：未计算提示 ↔ 结果表格 -------------------------------------- #
     @staticmethod
     def _make_result_area(table: QTableWidget) -> QStackedWidget:
         """结果区两页：占位提示 / 结果表格。

@@ -30,6 +30,7 @@
 | [development.md](development.md) | 分层与线程模型、打包脚本、发布流程、代码约定 |
 | [IDENTIFICATION.md](IDENTIFICATION.md) | 系统辨识：从 (t, OUT, PV) 反推 FOPDT / SOPDT 参数 + R²/残差，三态结论与真机对照；自动瞬态检测与 `tools/ident_demo.py` |
 | [MODEL_TRACKING.md](MODEL_TRACKING.md) | 定时模型辨识与漂移跟踪：`tools/model_tracker.py` 的只读边界、漂移判据、LLM 降级路径 |
+| [IMC_TUNING.md](IMC_TUNING.md) | IMC / λ 模型基整定：公式出处与文献算例、延迟 ±50% 敏感度区间、置信等级传递、模拟器实测对比（`tools/imc_tuning_demo.py`） |
 | [ITERATION.md](ITERATION.md) | 迭代路线、每个版本的取舍与风险 |
 | [BUGS.md](BUGS.md) | 已知问题与限制清单（含"为什么不修"） |
 | [SIM_FIRMWARE_PARITY.md](SIM_FIRMWARE_PARITY.md) | 固件 ↔ 模拟器协议一致性审计：量程 / 长度 / 错误码逐条对照，帧级对比测试与复测记录 |
