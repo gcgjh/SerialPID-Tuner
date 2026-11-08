@@ -1,0 +1,24 @@
+卡61 全量十次（连续成功序列）
+================================
+
+代码状态：git worktree 干净检出 8609314（仅测试侧改动；不含并行卡未提交改动）
+环境：Windows / Python 3.13.3 / QT_QPA_PLATFORM=offscreen / SERIALPID_NO_API=1
+命令：cd pc; python -m pytest -q --tb=line
+
+序号  日志                       结果                                              耗时
+01    card61-recheck04.log     853 passed, 6 skipped, 52 subtests, exit 0        152.44 s
+02    card61-full03.log         853 passed, 6 skipped, 52 subtests, exit 0        159.68 s
+03    card61-full04.log         853 passed, 6 skipped, 52 subtests, exit 0        154.03 s
+04    card61-full05.log         853 passed, 6 skipped, 52 subtests, exit 0        153.38 s
+05    card61-full06.log         853 passed, 6 skipped, 52 subtests, exit 0        154.50 s
+06    card61-full07.log         853 passed, 6 skipped, 52 subtests, exit 0        155.29 s
+07    card61-full08.log         853 passed, 6 skipped, 52 subtests, exit 0        155.21 s
+08    card61-full09.log         853 passed, 6 skipped, 52 subtests, exit 0        158.35 s
+09    card61-full10.log         853 passed, 6 skipped, 52 subtests, exit 0        158.81 s
+10    card61-full11.log         853 passed, 6 skipped, 52 subtests, exit 0        155.94 s
+
+说明：
+- 序列 01 在 15:32 机器空闲时先跑；02–10 为随后连续串行，中途无其他 pytest 并行。
+- 早前并行负载下曾遇到两次 B-21 原生 abort（无断言失败、无汇总行），按卡58 已登记
+  的环境问题处理，不计入本序列；本序列用于证明“测试判据修正后不再出 B-22 假红”。
+- 本用例定点另连续 10 次通过（card61-target-ten-summary.txt）。

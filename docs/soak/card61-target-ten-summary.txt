@@ -1,0 +1,11 @@
+﻿target ten runs 15:27:42
+run 01 rc=0 1 passed in 10.75s
+run 02 rc=0 1 passed in 10.73s
+run 03 rc=0 1 passed in 10.75s
+run 04 rc=0 1 passed in 10.75s
+run 05 rc=0 1 passed in 10.69s
+run 06 rc=0 1 passed in 10.74s
+run 07 rc=0 1 passed in 10.73s
+run 08 rc=0 1 passed in 10.73s
+run 09 rc=0 1 passed in 10.73s
+run 10 rc=0 1 passed in 10.72s

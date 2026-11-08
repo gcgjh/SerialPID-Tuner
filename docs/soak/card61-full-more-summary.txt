@@ -1,0 +1,9 @@
+﻿more 15:39:00
+run 04 try1 rc=0 155.5s size=2975 | 853 passed, 6 skipped, 52 subtests passed in 154.03s (0:02:34)
+run 05 try1 rc=0 155.0s size=2975 | 853 passed, 6 skipped, 52 subtests passed in 153.38s (0:02:33)
+run 06 try1 rc=0 156.1s size=2975 | 853 passed, 6 skipped, 52 subtests passed in 154.50s (0:02:34)
+run 07 try1 rc=0 156.9s size=2975 | 853 passed, 6 skipped, 52 subtests passed in 155.29s (0:02:35)
+run 08 try1 rc=0 156.9s size=2975 | 853 passed, 6 skipped, 52 subtests passed in 155.21s (0:02:35)
+run 09 try1 rc=0 160.0s size=2975 | 853 passed, 6 skipped, 52 subtests passed in 158.35s (0:02:38)
+run 10 try1 rc=0 160.4s size=2975 | 853 passed, 6 skipped, 52 subtests passed in 158.81s (0:02:38)
+run 11 try1 rc=0 157.6s | 853 passed, 6 skipped, 52 subtests passed in 155.94s (0:02:35)

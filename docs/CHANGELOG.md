@@ -125,6 +125,20 @@
   失败自动附线程栈；工具 `pc/tests/async_wait.py` + `conftest.py` 钩子。
 - 并发 / 重连 / 线程退出类用例按此改写，消除“重跑就好”的假红；B-12 的误报口径一并修正。
 
+### 新增（测试治理，卡61 · 第三例偶发与异步哨兵）
+
+- `test_ai_tune_demo.py::test_closed_loop_rolls_back_when_worse`：桩服务加就绪信号与
+  `rollback_done` 事件，回滚完成判定改 `async_wait.poll_until`（3 s 有界），失败信息
+  附写入历史、桩侧参数与线程栈；去掉“固定窗口 + 即时看计数”的赌调度写法。
+- 新增 `pc/tests/async_lint.py` + `conftest.py::pytest_collection_finish`：收集期 AST
+  扫描 `time.sleep()` 后直接 `assert`、无 `break` 的 `while True`，以文件行号告警，
+  只提醒不改判定；合法负向观察窗 / 测量窗用 `# async-ok: <理由>` 放行。
+- 新增 `pc/tests/test_async_lint.py` 8 条守扫描器判据。全库哨兵评估清单与逐条处置
+  写入 `pc/tests/ASYNC_ASSERTIONS.md`；同时把 `test_comm_disconnect.py` 的
+  “重连后 sleep 0.2 s 即时断言”改为有界负向观察窗。
+- 全量连续十次 **10/10 零失败**：每次 `853 passed / 6 skipped / 52 subtests`、退出码 0，
+  152–160 s；定点回滚用例另连跑 10 次通过。证据 `docs/soak/card61-ten-full-success.txt`。
+
 ### 修复（工程收尾，卡55 / 历史沿革）
 
 - NVM 调试日志改留本机 `docs/bringup/*.log`，`gitignore` 明确不入库，避免含本机路径的

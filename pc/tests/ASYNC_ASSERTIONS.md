@@ -93,11 +93,14 @@ assert wait_threads_dead([thread], timeout_s=2.0) == [] # 线程对象
 
 ```powershell
 cd pc
-python -m pytest tests/test_async_wait.py tests/test_comm_disconnect.py tests/test_reconnect_resources.py -q
+python -m pytest tests/test_async_wait.py tests/test_async_lint.py `
+  tests/test_ai_tune_demo.py::test_closed_loop_rolls_back_when_worse `
+  tests/test_comm_disconnect.py tests/test_reconnect_resources.py -q
 ```
 
 `test_async_wait.py` 守的是工具本身：轮询会不会等、超时会不会失败、真卡住的线程
-能不能被指到行、失败段有没有真的追加 `thread dump`。
+能不能被指到行、失败段有没有真的追加 `thread dump`。`test_async_lint.py` 守收集期
+哨兵；回滚用例的定点跑法与全量十次记录见下一节。
 
 ## 实测记录（2026-11-08）
 
@@ -109,4 +112,63 @@ python -m pytest tests/test_async_wait.py tests/test_comm_disconnect.py tests/te
 - 定点：`test_async_wait.py` 9 条、`test_comm_disconnect.py` 3 条、
   `test_reconnect_resources.py` 1 条（50 轮重连）连续通过，`[probe]` 行显示
   「未退出的引擎线程 0/50」。
+
+## 哨兵扫描（卡61，2026-11-08）
+
+第三例偶发（`test_closed_loop_rolls_back_when_worse`）与 P-03、B-12 同型：异步收敛 +
+固定窗口 / 即时断言。改造它之后，按卡61 要求做了一次全库扫描，并把“提醒”固化到
+收集期，而不是只写在这页文档里。
+
+### 机制
+
+- `pc/tests/async_lint.py`：AST 扫描两类形状——同一语句块内 `time.sleep()` 紧跟
+  `assert`；`while True` 且循环体没有任何 `break`。
+- `pc/tests/conftest.py::pytest_collection_finish`：收集完成后对本次收集到的
+  `test_*.py` 逐个扫描，命中时用 `warnings.warn_explicit` 指到**真实文件与行号**。
+  只警告、不改判定、不改退出码。
+- 合法例外用 `# async-ok: <理由>` 标在 `time.sleep()` 同一行或紧邻的注释块里。
+  “负向观察窗”（验证某件事在窗口内**不发生**）和“测量窗”（统计一段时间的 CPU /
+  帧数）都属于这一类，不能自动改写成轮询。
+- `pc/tests/test_async_lint.py` 守扫描器本身：命中、不命中、行内/块注释放行、
+  `while True` 有/无 `break`、只扫 `test_*.py`；最后一条守“仓库现状零未标注命中”。
+  传导机制已用临时探针实测：写一条 `time.sleep(0.01); assert True` 的用例，pytest
+  的 warnings summary 会指到 `tests/test_async_lint_probe.py:5` 并打印处置提示
+  （1 passed, 1 warning），探针随后删除。
+
+### 扫描结果与逐条处置
+
+`time.sleep` 共 30 处（不含文档字符串与扫描器自测里的样例文本）：
+
+| 位置 | 用途 | 处置 |
+| --- | --- | --- |
+| `test_comm_disconnect.py`（原 169 行） | 重连后固定 0.2 s 再断言“新连接还在” | **已改造**：`poll_until(lambda: not core.connected, 0.2)` 做有界负向观察；旧线程真关连接会立即红，不再赌调度 |
+| `test_link_settings.py:202` | 心跳关闭时验证一帧都不发 | 合法负向观察窗，`# async-ok` 标注 |
+| `test_sim_persist_manual.py:140` | 手动模式验证 PV 不自己走 | 合法负向观察窗，`# async-ok` 标注 |
+| `test_sim_engine.py:357` | 统计 0.5 s 内空闲 CPU 时间 | 合法测量窗，`# async-ok` 标注 |
+| `test_async_wait.py:30` | 工作线程延迟置位，制造异步条件 | 合法：它就是在被测的“过一会儿才成立” |
+| `test_long_run.py:194,201` | 预热门 / 收敛窗口后取资源快照 | 合法：测量窗，不是“等某个状态” |
+| `test_port_scan.py:98` | 模拟慢枚举（0.6 s 后才返回） | 合法：桩的阻塞行为 |
+| `test_api_security.py:117,126` | 模拟慢 ACK（制造 504） | 合法：桩的延迟 |
+| 其余 21 处（`api_bridge` / `api_security:682` / `comm_disconnect:97,156` / `comm_loopback:73,79` / `fake_mcu_thin:117` / `fault_ui:42,52` / `heartbeat:140,148,235` / `integration_fake_mcu:37,68` / `link_settings:71,278` / `reconnect_resources:67` / `sim_engine:52` / `sim_record_replay:51` / `sim_ui:52`） | 全部位于有 deadline 的轮询 helper、事件循环 pump、端口就绪重试或采样稳定窗内；sleep 后没有紧邻 assert | 合法保留，不改 |
+
+`while True` 共 3 处：`async_wait.py:53`（`poll_until` 内部，deadline 控制）、
+`test_comm_loopback.py:32`（收到 EOF `break`）、`test_sim_fault_injection.py:63`
+（读到空数据 `break`）。均不是无上限循环；扫描器对 `test_*.py` 的命中为 0。
+
+> 说明：上表是人工评估后的结论。哨兵只负责把形状摆到眼前；判断“这是合法的观察窗，
+> 还是又一个固定窗口断言”必须读用例意图，脚本不自动改测试。
+
+### 实测（卡61）
+
+- 改造后的回滚用例定点连跑 **10/10 通过**，每次 10.69–10.75 s
+  （`docs/soak/card61-target-ten-summary.txt`）。
+- 改造后的整文件 `test_ai_tune_demo.py` 12 passed / 42.93 s；哨兵自测 + 断流用例
+  11 passed / 1.98 s。
+- 全量回归：**853 passed / 6 skipped / 52 subtests / 152.44 s，退出码 0**
+  （`docs/soak/card61-recheck04.log`）；跑在干净 worktree 的 `8609314` 上，
+  避开并行卡未提交的半成品。
+- **连续十次全量 10/10 通过**，每次均为 `853 passed / 6 skipped / 52 subtests`、
+  退出码 0，耗时 152.44–159.68 s；逐次日志与时间表见
+  `docs/soak/card61-ten-full-success.txt`。
+
 
