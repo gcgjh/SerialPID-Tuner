@@ -201,6 +201,21 @@ class SimEngine:
             logger.warning("仿真引擎线程在 %.1fs 内未退出", timeout)
         return joined
 
+    def stop_control(self) -> None:
+        """与固件 ``pid_app_stop()`` 对齐：进入 IDLE，tick 不再自动恢复。
+
+        只停控制循环，不停引擎线程；遥测继续按节拍上报。下一条有效
+        ``PID_SET`` / ``SP_SET`` / ``STEP_START`` 会重新使能。
+        """
+        with self._lock:
+            self._step_baseline = None
+            self._step_deadline = None
+            self._control_enabled = False
+            self._stopped = True
+            self.out = 0.0
+            self._integral = 0.0
+            self._last_err = self.sp - self.pv
+
     def is_running(self) -> bool:
         if self._manual:
             return self.transport.is_open() and not self._stop.is_set()
@@ -258,6 +273,18 @@ class SimEngine:
 
         with self._lock:
             self._maybe_end_step()
+            # B-01：初始化/复位后、第一拍 tick 之前是 IDLE；第一拍自动进入控制循环。
+            if not self._control_enabled and not self._stopped:
+                self._control_enabled = True
+            if not self._control_enabled:
+                # 显式停机保持 IDLE：不推进 PID/对象，但仍按节拍上报遥测
+                self._t_ms = (self._t_ms + int(round(dt * 1000))) & 0xFFFFFFFF
+                raw = encode(
+                    PacketType.TELEMETRY,
+                    pack_telemetry(self._t_ms, self.sp, self.pv, self.out, self.sp - self.pv),
+                )
+                self.transport.emit(raw)
+                return raw
             sp = self.sp
             err = sp - self.pv
             self._integral += err * dt
@@ -364,6 +391,8 @@ class SimEngine:
                             self.kp, self.ki, self.kd, self.sp = kp, ki, kd, sp
                             self._integral = 0.0
                             self._last_err = sp - self.pv
+                            self._control_enabled = True
+                            self._stopped = False
                             replies.append(
                                 (
                                     PacketType.PID_ACK,
@@ -393,6 +422,8 @@ class SimEngine:
                             )
                         else:
                             self.sp = sp
+                            self._control_enabled = True
+                            self._stopped = False
                             event = ("SP_SET", {"sp": sp})
                 elif pkt_type == PacketType.STEP_START:
                     if len(payload) != 8:
@@ -418,6 +449,8 @@ class SimEngine:
                             )
                         else:
                             # 重复下发与固件一致：先以 IDLE 结束上一次，再按新参数重启
+                            self._control_enabled = True
+                            self._stopped = False
                             if self._step_baseline is not None:
                                 elapsed = self._step_elapsed_ms()
                                 self._revert_step()
@@ -516,7 +549,11 @@ class SimEngine:
         self._step_started_ms = 0
 
     def _status(self) -> int:
-        return PongStatus.STEPPING if self._step_baseline is not None else PongStatus.RUNNING
+        if self._step_baseline is not None:
+            return PongStatus.STEPPING
+        if not self._control_enabled:
+            return PongStatus.IDLE
+        return PongStatus.RUNNING
 
     # ---- 状态与运行期调参 ------------------------------------------------ #
 
@@ -532,6 +569,9 @@ class SimEngine:
             self._step_baseline: Optional[float] = None
             self._step_deadline: Optional[float] = None
             self._step_started_ms = 0
+            # B-01：复位/初始化后回到 IDLE；下一拍 tick 会自动进入 RUNNING
+            self._control_enabled = False
+            self._stopped = False
             self._decoder = FrameDecoder()
         try:
             self._plant.reset()
@@ -599,7 +639,12 @@ class SimEngine:
 def describe(engine: SimEngine) -> Tuple[str, str]:
     """返回 (通道说明, 状态说明)，供界面只读显示。"""
     snap = engine.snapshot()
-    state = "阶跃中" if snap["status"] == PongStatus.STEPPING else "运行"
+    if snap["status"] == PongStatus.STEPPING:
+        state = "阶跃中"
+    elif snap["status"] == PongStatus.IDLE:
+        state = "空闲（未开始控制）"
+    else:
+        state = "运行"
     return (
         f"内置模拟器 · {snap['period_s'] * 1000:.0f} ms",
         f"{state} SP={snap['sp']:.2f} PV={snap['pv']:.2f} OUT={snap['out']:.2f}",

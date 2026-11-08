@@ -193,11 +193,16 @@ def step2_ping(link: Link) -> dict:
     payload = pong_frames[0].payload
     fw_ver, status = unpack_pong(payload)
     major, minor = parse_fw_version(fw_ver)
+    # 冻结协议三态：0=IDLE（首拍前/显式停机）、1=RUNNING、2=STEPPING；
+    # 上电首联可能仍停在 IDLE，不能按旧的 "必须为 1" 判成状态机故障。
+    status_label = {0: "IDLE（未开始控制）", 1: "RUNNING（运行）", 2: "STEPPING（阶跃中）"}.get(
+        status, "未知"
+    )
     expected_raw = encode(PacketType.PONG, bytes([0x02, 0x01]))
-    measured = f"fw_ver=0x{fw_ver:02X}（v{major}.{minor}）status={status}"
+    measured = f"fw_ver=0x{fw_ver:02X}（v{major}.{minor}）status={status}（{status_label}）"
     if fw_ver == 0x02:
         return _result("2 心跳 PONG", "PASS", measured,
-                       "无" if status == 1 else "status 非 1（非 RUNNING），需核对固件状态机",
+                       "无" if status in (0, 1, 2) else "status 非 0/1/2，需核对固件状态机",
                        f"PONG 原始 {encode(PacketType.PONG, payload).hex()}")
     return _result("2 心跳 PONG", "WARN", measured,
                    f"固件版本与当前基线 PID_FW_VERSION=2（0x02）不一致，"

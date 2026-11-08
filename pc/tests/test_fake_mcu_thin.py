@@ -28,7 +28,7 @@ from serialpid.protocol import (  # noqa: E402
     pack_step_start,
     unpack_pong,
 )
-from serialpid.sim.engine import SimEngine  # noqa: E402
+from serialpid.sim.engine import DEFAULT_PERIOD_S, SimEngine  # noqa: E402
 from serialpid.sim.frames import is_frame, split_frames  # noqa: E402
 from serialpid.sim.transport import SimTransport  # noqa: E402
 
@@ -143,9 +143,11 @@ def test_tcp_entry_returns_same_pong_bytes():
                     (frame for frame in split_frames(raw) if frame[3] == PacketType.PONG),
                     None,
                 )
-        engine_pong = SimEngine(transport=SimTransport(), manual=True).handle_frame(
-            PacketType.PING, b""
-        )[0]
+        # TCP 薄壳的引擎线程会按 50 ms 节拍自动跨过“首拍前 IDLE”，
+        # 对照引擎也先走一拍，再比 PONG，避免把 B-01 的合法状态差当成字节分叉。
+        engine = SimEngine(transport=SimTransport(), manual=True)
+        engine.tick(DEFAULT_PERIOD_S)
+        engine_pong = engine.handle_frame(PacketType.PING, b"")[0]
         assert pong == engine_pong, "TCP 入口返回的 PONG 与引擎字节不同"
     finally:
         proc.terminate()

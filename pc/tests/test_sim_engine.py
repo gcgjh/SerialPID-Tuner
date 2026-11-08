@@ -23,9 +23,11 @@ from serialpid.comm import CommCore  # noqa: E402
 from serialpid.protocol import (  # noqa: E402
     PacketType,
     PidErrorCode,
+    PongStatus,
     StepPhase,
     encode,
     pack_pid_set,
+    pack_sp_set,
     pack_step_start,
     parse_frame,
     unpack_error,
@@ -160,6 +162,50 @@ def test_command_ack_bytes_match_fake_mcu():
     idle = engine.handle_frame(PacketType.PING, b"")[0]
     assert unpack_pong(idle[4:-6])[1] == 1
     tr.close()
+
+
+def test_idle_status_before_first_tick_and_reset():
+    """B-01：模拟器也要有 IDLE —— 首拍前 / RESET 后为 0，首拍后回 1。"""
+    tr = SimTransport(read_timeout=0.01)
+    tr.open()
+    engine = SimEngine(transport=tr, manual=True)
+
+    pong = engine.handle_frame(PacketType.PING, b"")[0]
+    assert unpack_pong(pong[4:-6])[1] == PongStatus.IDLE
+
+    engine.tick(DEFAULT_PERIOD_S)
+    pong = engine.handle_frame(PacketType.PING, b"")[0]
+    assert unpack_pong(pong[4:-6])[1] == PongStatus.RUNNING
+
+    # 与固件 pid_app_stop 对齐：显式停控制后保持 IDLE，tick 不自行恢复
+    engine.stop_control()
+    engine.tick(DEFAULT_PERIOD_S)
+    pong = engine.handle_frame(PacketType.PING, b"")[0]
+    assert unpack_pong(pong[4:-6])[1] == PongStatus.IDLE
+    engine.handle_frame(PacketType.SP_SET, pack_sp_set(30.0))
+    pong = engine.handle_frame(PacketType.PING, b"")[0]
+    assert unpack_pong(pong[4:-6])[1] == PongStatus.RUNNING
+
+    engine.handle_frame(PacketType.RESET, b"")
+    pong = engine.handle_frame(PacketType.PING, b"")[0]
+    assert unpack_pong(pong[4:-6])[1] == PongStatus.IDLE
+
+    engine.tick(DEFAULT_PERIOD_S)
+    pong = engine.handle_frame(PacketType.PING, b"")[0]
+    assert unpack_pong(pong[4:-6])[1] == PongStatus.RUNNING
+    tr.close()
+
+
+def test_sim_describe_shows_idle_state():
+    """B-01：describe 不能把 IDLE 显示成“运行”。"""
+    from serialpid.sim.engine import describe
+
+    engine = SimEngine(transport=SimTransport(), manual=True)
+    _channel, state = describe(engine)
+    assert "空闲" in state
+    engine.tick(DEFAULT_PERIOD_S)
+    _channel, state = describe(engine)
+    assert "运行" in state
 
 
 def test_telemetry_is_protocol_identical():
