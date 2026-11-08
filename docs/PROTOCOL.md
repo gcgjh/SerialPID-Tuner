@@ -82,7 +82,7 @@ uint16_t crc16_modbus(const uint8_t *data, uint16_t len) {
 | `0x01` | PING | PC→MCU | 空 |
 | `0x02` | PONG | MCU→PC | `fw_ver u8`，`status u8`（0=空闲，1=运行，2=阶跃中） |
 | `0x10` | PID_SET | PC→MCU | `Kp f32`，`Ki f32`，`Kd f32`，`SP f32` |
-| `0x11` | PID_ACK | MCU→PC | 回显 `Kp f32`，`Ki f32`，`Kd f32`，`SP f32`，`result u8`（0=接受，1=越界拒绝） |
+| `0x11` | PID_ACK | MCU→PC | 回显 `Kp f32`，`Ki f32`，`Kd f32`，`SP f32`，`result u8`（0=接受，1=参数非法/越界拒绝，四参全不生效） |
 | `0x12` | SP_SET | PC→MCU | `SP f32` |
 | `0x20` | TELEMETRY | MCU→PC | `t_ms u32`，`SP f32`，`PV f32`，`OUT f32`，`err f32` |
 | `0x30` | STEP_START | PC→MCU | `amplitude f32`，`hold_ms u32` |
@@ -115,6 +115,22 @@ uint16_t crc16_modbus(const uint8_t *data, uint16_t len) {
 | `0x06` | `PID_ERR_INTERNAL` | 固件内部错误 | 先软复位（`0x71`）再试；仍复现请附版本与步骤 |
 
 > 表外的 `code` 由上位机显示为"未定义的错误码 0xNN"，并保留固件原话，不做猜测。
+
+### 4.3 PID_SET / SP_SET 的参数合法性与量程
+
+固件对参数只做两道检查：**有限性**（拒绝 NaN / Inf）和**绝对量程**（拒绝荒谬值）；不限制符号。
+
+| 参数 | 合法区间 | 固件宏 |
+| --- | --- | --- |
+| `Kp`、`Ki`、`Kd` | `[-10000, +10000]` | `PID_GAIN_ABS_MAX` |
+| `SP`（`PID_SET` 第 4 个 f32 与 `SP_SET`） | `[-100000, +100000]` | `PID_SP_ABS_MAX` |
+
+- **边界值接受**：`|x|` 恰好等于上限也算合法，只有严格超过才拒绝。
+- **负增益放行**：反作用执行器需要负 `Kp/Ki/Kd`，固件只拦量程、不拦符号。
+- **上限依据**：PC 侧 `config.py` 的 `param_limits` 默认是增益 `0..100`、SP `-1000..1000`；固件放宽两个数量级（100 倍），给用户改 `config.json` 留余量，同时挡住 `1e9` 这类会让积分器/输出瞬间失效的值。
+- **`PID_SET` 拒绝语义**：任一参数 NaN/Inf 或越界，整帧拒绝，**四个参数一个都不生效**；`PID_ACK` 的 `result=1`（`PID_ACK_BAD_PARAM`），四个 f32 回显的是板内当前仍生效的旧值，不是本次下发值。上位机看到 `result=1` 时应提示"本次下发未生效，旧参数仍在运行"。
+- **`SP_SET` 拒绝语义**：越界或非有限时回 `ERROR(0x70)`，`code=0x01`（`PID_ERR_PARAM`），旧 SP 继续生效；`SP_SET` 成功时按协议不回 ACK。
+- **上电恢复**：Flash/NVS 中的参数快照在加载时同样过量程复核；历史快照若越界，按无效快照处理，回落到固件默认值，避免非法参数跨重启继续生效。
 
 ## 5. 对齐测试向量（双方必须复现）
 

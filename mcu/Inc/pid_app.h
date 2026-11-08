@@ -48,6 +48,22 @@ extern "C" {
 #ifndef PID_STEP_MAX_AMP
 #define PID_STEP_MAX_AMP        1000.0f
 #endif
+/**
+ * 参数绝对量程上限（0x10 PID_SET / 0x12 SP_SET 共用）。
+ *
+ * 取值依据：PC 侧 `config.py` 默认界面范围是增益 0..100、SP -1000..1000；
+ * 固件放宽两个数量级（100x），既给外部调参/反向作用留足空间，又能挡住
+ * 1e9 这类会让积分器/输出瞬间失效的荒谬值。只拦量程，不拦符号：
+ * 负增益是反作用执行器的合法配置。
+ *
+ * 注意边界语义：`|x| == 上限` 接受，只有严格超过才拒绝。
+ */
+#ifndef PID_GAIN_ABS_MAX
+#define PID_GAIN_ABS_MAX        10000.0f
+#endif
+#ifndef PID_SP_ABS_MAX
+#define PID_SP_ABS_MAX          100000.0f
+#endif
 
 #define PID_NVM_MAGIC 0x50494431u /**< "PID1" */
 

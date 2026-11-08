@@ -39,7 +39,7 @@ def _echo_server(ready: threading.Event, frames: list) -> int:
                 for frame in dec.feed(data):
                     frames.append(frame.type)
                     if frame.type == PacketType.PING:
-                        payload = struct.pack("<BB", 0x10, 1)  # fw_ver 1.0, status 运行
+                        payload = struct.pack("<BB", 0x02, 1)  # fw_ver 0.2，status 运行
                         from serialpid.protocol import encode
                         conn.sendall(encode(PacketType.PONG, payload))
         finally:
@@ -83,7 +83,7 @@ def main() -> None:
     pong_type, pong_payload = received[0]
     assert pong_type == PacketType.PONG
     fw_ver, status = struct.unpack("<BB", pong_payload)
-    assert (fw_ver, status) == (0x10, 1)
+    assert (fw_ver, status) == (0x02, 1)
     assert server_frames == [PacketType.PING]
 
     core.close()

@@ -113,7 +113,7 @@ class SimEngine:
         transport: Optional[SimTransport] = None,
         plant: Optional[Plant] = None,
         period_s: float = DEFAULT_PERIOD_S,
-        fw_version: int = 0x10,
+        fw_version: int = 0x02,
         clock: Callable[[], float] = time.monotonic,
         on_event: Optional[Callable[[str, dict], None]] = None,
         manual: bool = False,

@@ -31,6 +31,15 @@ static float app_abs(float v)
     return (v < 0.0f) ? -v : v;
 }
 
+/**
+ * 参数是否在允许量程内：先判 NaN/Inf，再判绝对值上限。
+ * 边界值（|x| == limit）算合法；负号不限制，反作用执行器需要负增益。
+ */
+static bool app_param_in_range(float v, float abs_max)
+{
+    return pid_float_is_finite(v) && (app_abs(v) <= abs_max);
+}
+
 static uint16_t nvm_crc(const pid_nvm_t *n)
 {
     return pid_crc16_modbus((const uint8_t *)n,
@@ -57,8 +66,12 @@ static bool nvm_valid(const pid_nvm_t *n)
     if (n->crc != nvm_crc(n)) {
         return false;
     }
-    if (!pid_float_is_finite(n->kp) || !pid_float_is_finite(n->ki) ||
-        !pid_float_is_finite(n->kd) || !pid_float_is_finite(n->sp)) {
+    /* 旧固件可能把越界值写进 Flash/NVS；上电恢复时按同一量程复核，
+       坏快照直接丢弃，回落到 cfg 默认值，避免“非法参数跨重启继续生效”。 */
+    if (!app_param_in_range(n->kp, PID_GAIN_ABS_MAX) ||
+        !app_param_in_range(n->ki, PID_GAIN_ABS_MAX) ||
+        !app_param_in_range(n->kd, PID_GAIN_ABS_MAX) ||
+        !app_param_in_range(n->sp, PID_SP_ABS_MAX)) {
         return false;
     }
     if ((n->mode != (uint32_t)PID_MODE_POSITIONAL) &&
@@ -211,8 +224,12 @@ static void app_handle_pid_set(pid_app_t *app, const pid_frame_t *f)
     kd = pid_read_f32le(&f->payload[8]);
     sp = pid_read_f32le(&f->payload[12]);
 
-    if (!pid_float_is_finite(kp) || !pid_float_is_finite(ki) ||
-        !pid_float_is_finite(kd) || !pid_float_is_finite(sp)) {
+    /* 任一参数 NaN/Inf 或超量程：整帧拒绝，四个参数都不落库。
+       回显当前仍在生效的旧值，result=1（BAD_PARAM）说明本次下发未生效。 */
+    if (!app_param_in_range(kp, PID_GAIN_ABS_MAX) ||
+        !app_param_in_range(ki, PID_GAIN_ABS_MAX) ||
+        !app_param_in_range(kd, PID_GAIN_ABS_MAX) ||
+        !app_param_in_range(sp, PID_SP_ABS_MAX)) {
         uint8_t out[PID_MAX_FRAME];
         uint16_t n = pid_build_pid_ack(out, (uint16_t)sizeof(out),
                                        app->pid.cfg.kp, app->pid.cfg.ki,
@@ -246,8 +263,9 @@ static void app_handle_sp_set(pid_app_t *app, const pid_frame_t *f)
     }
 
     sp = pid_read_f32le(f->payload);
-    if (!pid_float_is_finite(sp)) {
-        app_send_error(app, (uint8_t)PID_ERR_PARAM, "SP is NaN/Inf");
+    if (!app_param_in_range(sp, PID_SP_ABS_MAX)) {
+        app_send_error(app, (uint8_t)PID_ERR_PARAM,
+                       "SP is NaN/Inf or out of range");
         return;
     }
 

@@ -597,6 +597,10 @@ python tools/bringup_check.py --port COMx --nvm-verify   # 只读遥测，不下
 第 4 步 PASS（10 s 199 帧，`t_ms` 间隔均值 50.13 ms、抖动 1.0 ms）、第 7 步 PASS
 （RUNNING→DONE 5033 ms，设定保持 5000 ms）。报告里模式列会写明"非真机（TCP 离线模拟器）"。
 
+> 2026-11-08（卡55）回填：模拟器默认 `fw_ver` 已从 `0x10` 对齐到固件基线 `0x02`，第 2 步版本对照
+> 重跑应 PASS；第 3 步仍是**模拟器夹具缺口**（`SimEngine` 未加量程校验，见 BUGS B-11），会继续 FAIL，
+> 不要读成固件参数防线的问题——固件侧 `pid_app.c` 已在同卡补上 `PID_GAIN_ABS_MAX / PID_SP_ABS_MAX`。
+
 
 **已确认的编译期事实**（可以放心引用）：
 

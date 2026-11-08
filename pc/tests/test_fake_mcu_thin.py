@@ -26,6 +26,7 @@ from serialpid.protocol import (  # noqa: E402
     pack_pid_set,
     pack_sp_set,
     pack_step_start,
+    unpack_pong,
 )
 from serialpid.sim.engine import SimEngine  # noqa: E402
 from serialpid.sim.frames import is_frame, split_frames  # noqa: E402
@@ -66,6 +67,19 @@ def test_two_entries_byte_identical():
     assert shell == engine, (
         "TCP 薄壳与核心引擎的应答不再逐字节一致——两套实现又分叉了"
     )
+
+
+def test_sim_default_pong_matches_firmware_version():
+    """模拟器默认 PONG 必须与固件 ``PID_FW_VERSION=2``（0x02）同口径。"""
+    replies = SimEngine(transport=SimTransport(), manual=True).handle_frame(
+        PacketType.PING, b""
+    )
+    assert len(replies) == 1
+    raw = replies[0]
+    assert is_frame(raw)
+    assert raw[3] == PacketType.PONG
+    fw_ver, _status = unpack_pong(raw[4:-6])
+    assert fw_ver == 0x02, f"模拟器默认 fw_ver=0x{fw_ver:02X}，与固件 0x02 不一致"
 
 
 def test_replies_are_valid_frames():
