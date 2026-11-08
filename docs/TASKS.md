@@ -147,6 +147,12 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-08 | 卡60 v0.2.3 遗留收口 | ✅ | 运行产物归入 `.gitignore`；CHANGELOG 补 API/安全、辨识、异步断言与环境差异；TASKS/ITERATION 勾选同步；全量 845 passed / 6 skipped，退出码 0 |
 | 2026-11-08 | 卡65 BUGS 批量清账 | ✅ | 三态复核：开放 B 5 / 待真机 5 / 已修复 21；B-12、B-08 等补齐「提交号 + 覆盖用例」；B-21 判与 B-20 不同根因（卡56 后复跑 2/3 仍原生退出，栈在 socket write）；B-22 已由卡61 修复（`8609314`，单跑三次 1 passed）并关闭；B-23（pyqtgraph LabelItem 告警）留观察；自洽用例 5 passed，发布统计解析 5/21 |
 | 2026-11-08 | 卡61 第三例偶发治理与 async_wait 规范 | ✅ | 回滚用例改桩事件 + 3 s 有界轮询，失败带写入历史与线程栈（定点 10/10、10.7 s）；全库扫描 `time.sleep` 30 处 / `while True` 3 处，逐条处置写入 `ASYNC_ASSERTIONS.md`；新增 `async_lint.py` + 收集期警告（`# async-ok` 放行合法观察窗）与 8 条自测；全量连续十次 **10/10 零失败**（每次 853 passed / 6 skipped / 52 subtests，退出码 0） |
+| 2026-11-08 | 卡62 瞬态自动检测、截窗与一键辨识报告 | ✅（真机正样本缺失） | `ident/transients.py` + `tools/ident_demo.py`；真机 878 s / 19.6 min 均检出 0 次瞬态（负样本符合预期），TCP 模拟器 telemetry 检出 2 次；`test_ident.py` 32 passed；提交前全量 902 passed / 6 skipped / 52 subtests（158.34 s，rc=0）；**真机 SP 阶跃正样本未取得** |
+| 2026-11-08 | 卡66 真机阶跃前置缺失登记与采集入口 | ⏳ | 仓库无“真机 SP 阶跃 + 足够长响应”CSV，未取得真机数据；只落前置登记与采集入口；`card66-dryrun*-transients.md` 的 3 次瞬态来自 TCP 模拟器，报告已标“非真机” |
+| 2026-11-08 | 卡67 闭环两步辨识（实验性）与三级置信判据 | ✅（实验性） | `ident/two_stage.py` + `tools/ident_two_stage.py` + `test_ident_two_stage.py`；模拟器闭环 R² 0.99997 / RMSE 降 95.7%；模拟器日常直接法不可辨识、两步法 R² 0.9849；真机 878 s 反而更差（R² 0.46–0.51，RMSE 降幅 −157%～−169%），仍 `low_confidence`；闭环永不进 `validated` |
+| 2026-11-08 | 卡68 IMC / λ 模型基整定建议 | ✅（模拟器，真机未验证） | `imc_tuning.py`（simc 默认 / rivera 备选，λ 1/2/3τ）；文献算例锁公式；真机定性模型 IMC 三档超调 0%、调节时间 577/1145/1586 s，Z-N Kp=19.62 / 超调 5.85%；Z-N 面板第三页签，只到建议不自动下发；`test_imc_tuning.py` + `test_imc_panel.py`；干净树全量 926 passed（净增 24 例） |
+| 2026-11-08 | 卡69 B-01 三态 / B-05 曲线显隐与日志导出 | ✅（真机 PONG 未 OBSERVED） | 固件 `app_status()` IDLE 三态 + 模拟器 `stop_control()` + 主机断言同步；`plot_panel` 四曲线独立开关 + `plot_visibility` 持久化；`log_panel` 2000 条事件环形缓冲 + 手动导出；PC 全量 950 passed / 6 skipped / 52 subtests（rc=0）；B-01 真机 PONG.status 仍归 P-05 |
+| 2026-11-08 | 卡70 v0.2.4 收口 | ✅ | 版本三处对齐 0.2.4；CHANGELOG 按 Added（稳定 / 实验性）/ Fixed / Known Issues 分级；CASE_STUDY 补辨识章节；PROJECT_STATUS 刷新；本地重打 v0.2.4 exe 并记哈希；不挂 Release、不推 tag |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`
 > 三模块；打包由 `scripts/build.bat` / `build.sh` 的 PyInstaller 命令行参数完成
