@@ -150,6 +150,20 @@ def test_identify_window_keeps_engine_numbers_and_flags_stimulus():
     assert record["data"]["stimulus_ok"] is True
 
 
+def test_read_records_skips_bad_lines_and_keeps_tail_order(temp_env):
+    path = temp_env / "drift.jsonl"
+    path.write_text(
+        '{"recorded_at": "t1"}\n'
+        "not json\n"
+        '{"recorded_at": "t2"}\n'
+        '{"recorded_at": "t3"',   # 写了一半的末行
+        encoding="utf-8",
+    )
+    records = mt.read_records(str(path), limit=1)
+    assert [item["recorded_at"] for item in records] == ["t2"]
+    assert len(mt.read_records(str(path))) == 2
+
+
 def test_run_once_writes_record_and_numeric_report(temp_env):
     config = mt.load_config(None)
     config["llm"]["enabled"] = False

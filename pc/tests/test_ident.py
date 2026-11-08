@@ -28,7 +28,7 @@ from serialpid.ident import (
     step_segment,
     time_to_63,
 )
-from serialpid.ident.report import export_all, residuals_csv_text
+from serialpid.ident.report import export_all, markdown, residuals_csv_text
 from serialpid.sim.plant import Plant, PlantParams
 
 REPO = Path(__file__).resolve().parents[2]
@@ -104,11 +104,9 @@ def test_simulator_truth_within_bounds(name):
     tau_err = abs(result.fit.tau_eff_s - tau_truth) / tau_truth
     gain_err = abs(result.params["gain"] - params["gain"]) / params["gain"]
     if name in NOISELESS:
-        assert tau_err < 0.10, f"{name}: τ 误差 {tau_err:.1%}"
-    if name == "快速小惯性":
         assert tau_err < 0.02, f"{name}: 无噪声 τ 误差 {tau_err:.1%}"
-    it_tau_limit = 0.10
-    assert tau_err < it_tau_limit, f"{name}: τ 误差 {tau_err:.1%}"
+    else:
+        assert tau_err < 0.10, f"{name}: τ 误差 {tau_err:.1%}"
     assert gain_err < 0.02, f"{name}: 增益误差 {gain_err:.1%}"
     assert result.r2 > 0.98
     # 大延迟组必须抓住延迟，不能被时间常数吃掉
@@ -294,6 +292,10 @@ def test_real_456_closed_loop_is_explicitly_not_identifiable():
     assert result.params is None
     assert "闭环" in result.reason
     assert result.r2 is not None and result.r2 < 0.45
+    # 不可辨识的 Markdown 只展示优度，不把候选参数当结论摆出来
+    md = markdown(result, "456")
+    assert "稳态增益" not in md
+    assert "不要引用" in md
 
 
 @pytest.mark.skipif(not REAL_878.exists(), reason="真机 878 秒数据不在库内")
