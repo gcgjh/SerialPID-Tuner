@@ -178,3 +178,33 @@ logger.flush() / logger.reset() / logger.stats()
 
 首次出现记一行完整信息，之后每满 100 次或每满 5 秒汇总一行；
 1000 个未知帧约产生 10 行（<15 行验收）。`main_window` 已接线。
+
+## 8. 系统辨识（卡51，`serialpid/ident/`）
+
+纯 numpy、不依赖 Qt；`identify()` 是主入口，`load_csv()` 接受
+`t_ms,SP,PV,OUT` 及常见别名（大小写不敏感，`t_ms` 自动换算为秒）。
+
+```python
+from serialpid.ident import load_csv, identify, IdentConfig
+
+series = load_csv("telemetry.csv")              # Series(t_s, u=OUT, y=PV, sp, name)
+result = identify(series, smooth=5, model="auto")
+
+result.status        # "ok" | "low_confidence" | "not_identifiable"
+result.params        # {"kind","gain","tau1_s","tau2_s","delay_s"}；不可辨识时 None
+result.r2, result.rmse, result.fit.tau_eff_s    # 拟合优度 / 等效 63% 时间
+result.residuals     # numpy 数组，长度 result.n
+result.summary()     # 一行中文结论
+result.to_dict(include_residuals=False)
+```
+
+- 关键参数：`IdentConfig(model="auto"|"fopdt"|"sopdt", smooth=5, min_step=0.5,
+  max_delay_steps=200, step_signal="auto"|"sp"|"out", allow_closed_loop=True)`。
+  闭环数据最多给 `low_confidence`；无阶跃的日常闭环数据通常直接 `not_identifiable`。
+- 阶跃段：`step_segment(series, signal="auto")` 返回 `Segment`（含 `source`、
+  `t_step_s`、`delta_u`、`delta_y`、`closed_loop`、`step_index`），无阶跃返回 `None`。
+- 导出：`serialpid.ident.report.export_all(result, outdir, stem)` 生成
+  `-ident.json` / `-ident.md` / `-residuals.csv`（表头 `t_s,pv,model,resid`）。
+- 命令行：`python -m serialpid.ident <csv> [--smooth N] [--model ...] [--out DIR]`；
+  退出码 0 可用/低置信、2 不可辨识、3 数据或配置错误。算法与真机结论见
+  [IDENTIFICATION.md](IDENTIFICATION.md)。

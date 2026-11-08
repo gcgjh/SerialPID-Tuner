@@ -243,7 +243,7 @@ cd pc; python -m pytest tests -q
 
 - `python -m pytest tests/test_ident.py -q`（`QT_QPA_PLATFORM=offscreen`）：
   **21 passed**。覆盖五组仿真真值（τ_eff 偏差：无噪声 ≤1.3% /
-  带噪声 ≤2.3%，增益 ≤0.2%，R² ≥0.9987）、SOPDT 升档与强制两档、
+  带噪声 ≤2.3%，增益 ≤0.25%，R² ≥0.9987）、SOPDT 升档与强制两档、
   平滑窗口生效、SP 阶跃段边界、四类不可辨识（数据不足 / Δu≈0 / Δy<3σ / R²<0.45）、
   闭环降级、残差与 JSON/CSV 导出、配置校验、CSV 别名与缺列、
   **包内源码无 scipy import**、真机两份数据（文件缺失则 skip）。
@@ -252,9 +252,9 @@ cd pc; python -m pytest tests -q
   同对象 878 s 段给实验性 `K=0.193 / τ1=142 s / D≈45 s / τ_eff=186 s / R²=0.925`，
   状态 `low_confidence`。导出在 `docs/ident/`，口径见 `docs/IDENTIFICATION.md`。
 - 全量（2026-11-08，与卡52–55 同树，**未使用 `--deselect`**）：
-  **749 passed, 6 skipped, 52 subtests passed in 144.80s**，退出码 0，
-  日志 `docs/soak/full-ident3.log`。卡54 收口时补上卡55 的 fw_ver 守护用例后为
+  **750 passed, 6 skipped, 52 subtests passed in 142.73s**，退出码 0，
+  日志 `docs/soak/full-ident4.log`。卡54 收口时补上卡55 的 fw_ver 守护用例后为
   **750 passed**（见 §11 收口记录）。
 - 过程中有一次全量在 38% 处 `Fatal Python error: Aborted`（栈停在
   `sim/engine.py` 的 SimEngine 线程，与卡51 的纯 numpy 用例无关）；同树重跑即
-  749 全绿，按偶发记录，不计入卡51 回归。
+  750 全绿，按偶发记录，不计入卡51 回归。

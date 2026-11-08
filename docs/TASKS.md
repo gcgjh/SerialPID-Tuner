@@ -135,7 +135,7 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-08 | 卡41 目标板盘点与路线收敛 | ✅ | `docs/bringup.md` §0 盘点表 / 判定证据 / 路线决定；`tools/probe_serial_identity.py` 自动探针；H750 的 USART1 两处修复（SIM 16,948 B / 0 警告，未回烧） |
 | 2026-11-08 | 卡45 ESP32 移植与真机首联 | ✅（MCU 测试暂停） | `mcu/esp32/` 9 文件入库；首联 1–5 PASS（PONG / ACK / 50 ms / NVS）；3b 记 `Kp=1e9` 缺口；闭环 16+ 分钟 1/1600 |
 | 2026-11-08 | 卡50 版本收口 v0.2.2 | ✅ | 版本三处对齐；CHANGELOG 补 ESP32/H750/长稳/AI 进行中/Known Issues；新增 `PROJECT_STATUS.md`；全量 593 passed / 6 skipped；不发布、不推 tag、不出包 |
-| 2026-11-08 | 卡51 系统辨识（FOPDT / SOPDT） | ✅ | 新包 `pc/serialpid/ident/`（纯 numpy、不引 scipy）；`python -m serialpid.ident` 导出 JSON/MD/残差 CSV；五组仿真真值 τ_eff 偏差 ≤2.3%（无噪声 ≤1.3%）、增益 ≤0.2%；真机 456 闭环无阶跃 → `not_identifiable`，878 s 段 → 实验性 K=0.193 / τ_eff=186 s；`test_ident.py` 21 passed；全量 749 passed / 6 skipped |
+| 2026-11-08 | 卡51 系统辨识（FOPDT / SOPDT） | ✅ | 新包 `pc/serialpid/ident/`（纯 numpy、不引 scipy）；`python -m serialpid.ident` 导出 JSON/MD/残差 CSV；五组仿真真值 τ_eff 偏差 ≤2.3%（无噪声 ≤1.3%）、增益 ≤0.25%；真机 456 闭环无阶跃 → `not_identifiable`，878 s 段 → 实验性 K=0.193 / τ_eff=186 s；`test_ident.py` 21 passed；全量 750 passed / 6 skipped |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`
 > 三模块；打包由 `scripts/build.bat` / `build.sh` 的 PyInstaller 命令行参数完成
