@@ -1,0 +1,3 @@
+﻿# 卡65 现场：pyqtgraph 版本与告警落点（B-23 观察中，非本项目失败）
+0.14.0
+C:\Users\shehu\Desktop\串口PID\.venv\Lib\site-packages\pyqtgraph\graphicsItems\LabelItem.py

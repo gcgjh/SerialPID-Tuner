@@ -1,0 +1,3 @@
+﻿# 卡65 当时（2026-11-08）的发布统计快照，属历史证据，不代表当前口径。
+# 当前（卡70）为 open=3 / pending=5 / fixed=23，见 docs/BUGS.md 第五节。
+{'open': 5, 'pending': 5, 'fixed': 20, 'levels': {'低': 5}}
