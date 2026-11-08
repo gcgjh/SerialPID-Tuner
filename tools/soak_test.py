@@ -37,13 +37,17 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib.util
 import json
 import os
 import platform
 import statistics
 import sys
+import threading
 import time
 import traceback
+import urllib.error
+import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,7 +75,15 @@ COLUMNS = (
     "log_rows",
     "connected",
     "errors",
+    # 卡73：API 轮询与定时辨识的累计计数（由独立线程更新，采样时读快照）
+    "api_calls",
+    "api_fails",
+    "ident_runs",
+    "ident_ok",
 )
+
+#: API 事件表（独立文件、独立写者）：一行一次调用
+API_EVENT_COLUMNS = ("t_s", "kind", "code", "ms", "ok", "detail")
 
 #: 判稳阈值（报告里逐项写明，避免"看起来平稳"这种含糊结论）
 RSS_SLOPE_WARN_MB_PER_HOUR = 5.0
@@ -83,6 +95,14 @@ MIN_ROWS_FOR_VERDICT = 4
 #: 短于这个时长只算"跑通校验"，不判稳定性：绘图队列要 ~17 min 才满载，
 #: 前几分钟的 RSS 上涨主要是队列填充，拿来判泄漏必然误报。
 MIN_DURATION_FOR_VERDICT_S = 600.0
+
+#: 卡73 新增的两项判据。读接口走回环、只读内存快照，150 ms 已是很宽的线；
+#: 写接口要等设备 ACK（固件超时 1 s 量级），单列一条 2500 ms 的线，混在一起
+#: 会把"等 ACK 的正常长尾"误判成"API 变慢"。
+API_READ_P95_WARN_MS = 150.0
+API_WRITE_P95_WARN_MS = 2500.0
+IDENT_P95_WARN_MS = 5000.0
+IDENT_OK_RATE_WARN = 0.9
 
 
 # ---------------------------------------------------------------- CSV 记录
@@ -321,6 +341,91 @@ def _render_stats(values: List[float], too_short: bool = False) -> Dict[str, Any
     }
 
 
+def _api_latency(values: List[float]) -> Dict[str, Any]:
+    if not values:
+        return {"count": 0, "p50": None, "p95": None, "max": None}
+    return {
+        "count": len(values),
+        "p50": _quantile(values, 0.50),
+        "p95": _quantile(values, 0.95),
+        "max": max(values),
+    }
+
+
+def summarize_api(events: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """把 API 事件行（status / telemetry / pid / identify）归纳成判据数字。
+
+    读、写、辨识分开算：读是回环内存快照（毫秒级），写要等设备 ACK（秒级长尾），
+    辨识要跑 numpy 拟合（亚秒到秒级）。混成一个 P95 只会得到一个没意义的数字。
+    """
+    kinds: Dict[str, Dict[str, Any]] = {}
+    for kind in ("status", "telemetry", "pid", "identify"):
+        rows = [row for row in events if row.get("kind") == kind]
+        fails = [row for row in rows if not row.get("ok")]
+        latencies = [float(row["ms"]) for row in rows if row.get("ms") not in (None, "")]
+        entry = _api_latency(latencies)
+        entry["calls"] = len(rows)
+        entry["fails"] = len(fails)
+        entry["codes"] = sorted({int(row["code"]) for row in rows if row.get("code") not in (None, "")})
+        if kind == "pid":
+            entry["not_connected"] = sum(
+                1 for row in fails if "not_connected" in str(row.get("detail") or "")
+            )
+        kinds[kind] = entry
+
+    ident_rows = [row for row in events if row.get("kind") == "identify"]
+    statuses: Dict[str, int] = {}
+    for row in ident_rows:
+        token = str(row.get("detail") or "").split("|")[0].strip() or "未知"
+        statuses[token] = statuses.get(token, 0) + 1
+    ok_count = sum(1 for row in ident_rows if row.get("ok"))
+    ok_rate = (ok_count / len(ident_rows)) if ident_rows else None
+
+    reads = [float(row["ms"]) for row in events
+             if row.get("kind") in ("status", "telemetry") and row.get("ms") not in (None, "")]
+    writes = [float(row["ms"]) for row in events
+              if row.get("kind") == "pid" and row.get("ms") not in (None, "")]
+
+    read_p95 = _quantile(reads, 0.95) if reads else None
+    write_p95 = _quantile(writes, 0.95) if writes else None
+    ident_p95 = kinds["identify"]["p95"]
+
+    problems: List[str] = []
+    for kind, label in (("status", "status"), ("telemetry", "telemetry"),
+                        ("pid", "写参数"), ("identify", "辨识")):
+        fails = kinds[kind]["fails"]
+        if kind == "pid":
+            # 断线窗口里的 409 not_connected 是链路状态不是 API 缺陷：单列一栏，
+            # 不塞进 problems（否则只要开了断线负载就必然"需要解释"）
+            fails -= kinds["pid"].get("not_connected", 0)
+        if fails:
+            problems.append(f"{label} 失败 {fails} 次")
+    if read_p95 is not None and read_p95 > API_READ_P95_WARN_MS:
+        problems.append(f"读延迟 P95 {read_p95:.0f} ms（阈值 {API_READ_P95_WARN_MS:.0f}）")
+    if write_p95 is not None and write_p95 > API_WRITE_P95_WARN_MS:
+        problems.append(f"写延迟 P95 {write_p95:.0f} ms（阈值 {API_WRITE_P95_WARN_MS:.0f}）")
+    if ident_p95 is not None and ident_p95 > IDENT_P95_WARN_MS:
+        problems.append(f"辨识耗时 P95 {ident_p95:.0f} ms（阈值 {IDENT_P95_WARN_MS:.0f}）")
+    if ok_rate is not None and ok_rate < IDENT_OK_RATE_WARN:
+        problems.append(f"辨识成功率 {ok_rate:.0%}（阈值 {IDENT_OK_RATE_WARN:.0%}）")
+
+    return {
+        "kinds": kinds,
+        "read_p95_ms": read_p95,
+        "write_p95_ms": write_p95,
+        "ident": {
+            "runs": len(ident_rows),
+            "ok": ok_count,
+            "ok_rate": ok_rate,
+            "statuses": statuses,
+            "p95_ms": ident_p95,
+            "max_ms": kinds["identify"]["max"],
+        },
+        "verdict": ("全部稳定" if not problems else "需要解释：" + " / ".join(problems)),
+        "problems": problems,
+    }
+
+
 def _overall_verdict(result: Dict[str, Any]) -> str:
     if result["samples"] < MIN_ROWS_FOR_VERDICT:
         return "采样不足，无法判定"
@@ -337,6 +442,9 @@ def _overall_verdict(result: Dict[str, Any]) -> str:
         bad.append("渲染耗时")
     if (result["counters"]["errors"] or 0) > 0:
         bad.append("异常")
+    api = result.get("api") or {}
+    if api.get("problems"):
+        bad.append("API / 辨识")
     if not bad:
         return "全部指标平稳"
     return "需要解释：" + " / ".join(bad)
@@ -406,6 +514,33 @@ def format_summary_md(meta: Dict[str, Any], summary: Dict[str, Any]) -> str:
             "与工作集对比可区分「分配器行为」与「真泄漏」。",
             "",
         ]
+    api = summary.get("api")
+    if api:
+        kinds = api["kinds"]
+        read_calls = kinds["status"]["calls"] + kinds["telemetry"]["calls"]
+        read_fails = kinds["status"]["fails"] + kinds["telemetry"]["fails"]
+        ident = api["ident"]
+        status_text = "、".join(f"{name} {count}" for name, count in sorted(ident["statuses"].items())) or "—"
+        lines += [
+            "## API 与定时辨识（卡73）",
+            "",
+            "| 项 | 值 |",
+            "| --- | --- |",
+            f"| GET status / telemetry | {read_calls} 次，失败 {read_fails} 次 |",
+            f"| 读延迟 P50 / P95 / 最大 | {fmt(kinds['status']['p50'], ' ms')} / "
+            f"{fmt(api['read_p95_ms'], ' ms')} / "
+            f"{fmt(max(kinds['status']['max'] or 0, kinds['telemetry']['max'] or 0), ' ms')} |",
+            f"| POST /api/pid（等 ACK） | {kinds['pid']['calls']} 次，失败 {kinds['pid']['fails']} 次"
+            f"（其中断线窗口 409 not_connected {kinds['pid']['not_connected']} 次） |",
+            f"| 写延迟 P50 / P95 / 最大 | {fmt(kinds['pid']['p50'], ' ms')} / "
+            f"{fmt(api['write_p95_ms'], ' ms')} / {fmt(kinds['pid']['max'], ' ms')} |",
+            f"| 定时辨识（model_tracker） | {ident['runs']} 次，成功 {ident['ok']} 次"
+            f"（成功率 {fmt(ident['ok_rate'] * 100 if ident['ok_rate'] is not None else None, '%', 1)}） |",
+            f"| 辨识结论分布 | {status_text} |",
+            f"| 辨识耗时 P95 / 最大 | {fmt(ident['p95_ms'], ' ms')} / {fmt(ident['max_ms'], ' ms')} |",
+            f"| 判定 | {api['verdict']} |",
+            "",
+        ]
     lines += [
         "## 口径与限制",
         "",
@@ -423,6 +558,265 @@ def _format_events(events: Dict[str, Any]) -> str:
     if not events:
         return "无"
     return "；".join(f"{name} {count} 次" for name, count in sorted(events.items()))
+
+
+# ---------------------------------------------------------------- API 轮询（卡73）
+
+
+_MODEL_TRACKER = None
+
+
+def _load_model_tracker():
+    """按文件路径加载 ``tools/model_tracker.py``（不把它塞进 sys.path 全局）。"""
+    global _MODEL_TRACKER
+    if _MODEL_TRACKER is None:
+        path = os.path.join(_HERE, "model_tracker.py")
+        spec = importlib.util.spec_from_file_location("soak_model_tracker", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"加载不了 {path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MODEL_TRACKER = module
+    return _MODEL_TRACKER
+
+
+def write_api_config(path: str, port: int, token: str) -> None:
+    """把 ``http_api`` 段写进本次长跑的隔离配置（不碰用户真实配置）。
+
+    长跑要验证"外部 AI 持续读写"，就必须真的把 API 打开并带 token ——
+    没有 token 的 API 等于少验证一道鉴权路径。
+    """
+    payload: Dict[str, Any] = {}
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                payload = loaded
+    except Exception:
+        payload = {}
+    payload["http_api"] = {"enabled": True, "port": int(port), "token": str(token)}
+    directory = os.path.dirname(os.path.abspath(path))
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+
+
+class ApiPoller(threading.Thread):
+    """独立线程轮询本地 HTTP API：GET 只读 + 定期写参数 + 定时辨识。
+
+    为什么单独一条线程（卡73 第四节）：写参数要等设备 ACK（最长 2 s），
+    压在 Qt 主循环里会把采样与渲染指标算成"自己制造的退化"。这里线程内
+    **不碰任何 Qt 对象、不写主 CSV**（Recorder 是单写者），只写自己的
+    事件表并在锁内更新计数器，主线程采样时读计数快照。
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        events_path: str,
+        *,
+        poll_every: float = 5.0,
+        write_every: float = 60.0,
+        ident_every: float = 600.0,
+        ident_window_min: float = 5.0,
+        drift_path: str = "",
+        report_dir: str = "",
+        tracker_config: Optional[Dict[str, Any]] = None,
+        started_at: float | None = None,
+        deadline_s: Optional[float] = None,
+    ) -> None:
+        super().__init__(name="soak-api-poller", daemon=True)
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.poll_every = max(0.0, float(poll_every))
+        self.write_every = max(0.0, float(write_every))
+        self.ident_every = max(0.0, float(ident_every))
+        self.ident_window_min = float(ident_window_min)
+        self.drift_path = drift_path
+        self.report_dir = report_dir
+        self.tracker_config = tracker_config
+        self.started_at = time.monotonic() if started_at is None else started_at
+        self.deadline_s = deadline_s
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self.rows: List[Dict[str, Any]] = []
+        self.calls = 0
+        self.fails = 0
+        self.ident_runs = 0
+        self.ident_ok = 0
+        self._phase = 0
+        directory = os.path.dirname(os.path.abspath(events_path))
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        self._fh = open(events_path, "w", encoding="utf-8", newline="")
+        self._writer = csv.DictWriter(self._fh, fieldnames=list(API_EVENT_COLUMNS))
+        self._writer.writeheader()
+        self._fh.flush()
+
+    # ---- 基础设施 ----
+
+    def counters(self) -> Dict[str, int]:
+        with self._lock:
+            return {
+                "api_calls": self.calls,
+                "api_fails": self.fails,
+                "ident_runs": self.ident_runs,
+                "ident_ok": self.ident_ok,
+            }
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def past_deadline(self, elapsed_s: float) -> bool:
+        """收尾保护区：距离本轮结束不足 60 s 时不再起新动作。
+
+        最后一轮辨识如果在 `app.quit` 之后才连 API，窗口已经在拆、连接必然被拒，
+        会留下一条假的"辨识失败"（卡73 首跑的 t=7202.9 s 就是这么来的）。
+        """
+        return self.deadline_s is not None and elapsed_s > (self.deadline_s - 60.0)
+
+    def _record(self, kind: str, code: int, ms: float, ok: bool, detail: str = "") -> None:
+        row = {
+            "t_s": round(time.monotonic() - self.started_at, 1),
+            "kind": kind,
+            "code": int(code),
+            "ms": round(float(ms), 2),
+            "ok": int(bool(ok)),
+            "detail": detail,
+        }
+        with self._lock:
+            self.rows.append(row)
+            self._writer.writerow({key: row[key] for key in API_EVENT_COLUMNS})
+            self._fh.flush()
+            if kind == "identify":
+                self.ident_runs += 1
+                self.ident_ok += int(bool(ok))
+            else:
+                self.calls += 1
+                self.fails += int(not ok)
+
+    def _request(self, kind: str, method: str, path: str,
+                 payload: Optional[Dict[str, Any]] = None,
+                 timeout: float = 10.0) -> tuple:
+        """发一次 HTTP 请求并记时；成功返回 (ok, 解析后的 JSON)。
+
+        任何异常都落成事件行而不是抛出：长跑里一次超时不该带走整轮数据。
+        """
+        url = self.base_url + path
+        headers: Dict[str, str] = {}
+        data: Optional[bytes] = None
+        if self.token:
+            headers["X-Token"] = self.token
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        started = time.perf_counter()
+        body = b""
+        code = 0
+        ok = False
+        detail = ""
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                code = int(response.getcode() or 0)
+                body = response.read()
+                ok = code == 200
+                if not ok:
+                    detail = body[:120].decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            code = int(getattr(exc, "code", 0) or 0)
+            try:
+                body = exc.read() or b""
+                detail = body[:120].decode("utf-8", "replace")
+            except Exception:  # pragma: no cover - 读不到响应体也算已知失败
+                detail = f"HTTP {code}"
+        except Exception as exc:  # noqa: BLE001 - 超时/连接重置都记下来
+            detail = f"{type(exc).__name__}: {exc}"
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        parsed: Any = None
+        if body:
+            try:
+                parsed = json.loads(body.decode("utf-8"))
+            except Exception:
+                parsed = None
+        self._record(kind, code, elapsed_ms, ok, detail)
+        return ok, parsed
+
+    # ---- 负载动作 ----
+
+    def _write_params(self) -> None:
+        """写一次参数（走 /api/pid：要等设备 ACK，是真实的长尾来源）。"""
+        self._phase = (self._phase + 1) % 4
+        payload = {
+            "kp": (1.0, 1.2, 1.5, 1.2)[self._phase],
+            "ki": 0.05,
+            "kd": 0.02,
+            "sp": (25.0, 26.0, 27.0, 26.0)[self._phase],
+        }
+        self._request("pid", "POST", "/api/pid", payload, timeout=5.0)
+
+    def _identify(self) -> None:
+        """跑一次卡52 的定时辨识（model_tracker.run_once，只读采样、不下发）。"""
+        started = time.perf_counter()
+        ok = False
+        detail = "unavailable"
+        try:
+            tracker = _load_model_tracker()
+            config = self.tracker_config or tracker.load_config(None)
+            result = tracker.run_once(
+                config,
+                overrides={
+                    "base_url": self.base_url,
+                    "token": self.token,
+                    "drift": self.drift_path,
+                    "report_dir": self.report_dir,
+                    "no_llm": True,
+                    "window_min": self.ident_window_min,
+                },
+            )
+            record = result.get("record") or {}
+            status = str(record.get("status") or "?")
+            ok = bool(result.get("ok"))
+            detail = f"{status}|llm={result.get('llm_reason', '')}"
+        except Exception as exc:  # noqa: BLE001 - 一次辨识失败不该中断长跑
+            detail = f"{type(exc).__name__}|{exc}"
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self._record("identify", 200 if ok else 0, elapsed_ms, ok, detail)
+
+    # ---- 主循环 ----
+
+    def run(self) -> None:  # noqa: D401 - 线程入口
+        next_poll = time.monotonic()
+        next_write = next_poll + self.write_every if self.write_every else None
+        next_ident = next_poll + self.ident_every if self.ident_every else None
+        try:
+            while not self._stop_event.is_set():
+                now = time.monotonic()
+                elapsed = now - self.started_at
+                if self.past_deadline(elapsed):
+                    break
+                if self.poll_every and now >= next_poll:
+                    self._request("status", "GET", "/api/status", timeout=5.0)
+                    self._request("telemetry", "GET", "/api/telemetry?limit=100", timeout=5.0)
+                    next_poll = now + self.poll_every
+                if next_write is not None and now >= next_write:
+                    self._write_params()
+                    next_write = now + self.write_every
+                if next_ident is not None and now >= next_ident:
+                    self._identify()
+                    next_ident = now + self.ident_every
+                due = [value for value in (next_poll, next_write, next_ident) if value is not None]
+                wait = min(1.0, max(0.05, (min(due) - time.monotonic()))) if due else 1.0
+                self._stop_event.wait(wait)
+        finally:
+            try:
+                self._fh.flush()
+                self._fh.close()
+            except Exception:  # pragma: no cover - 收尾失败无处可报
+                pass
 
 
 # ---------------------------------------------------------------- 系统能力
@@ -491,6 +885,21 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--errors-log", default="", help="异常记录路径；默认与 CSV 同名 .errors.log")
     parser.add_argument("--json", default="", help="结构化结果（供其它脚本引用）")
     parser.add_argument("--no-keep-awake", action="store_true", help="不调用 SetThreadExecutionState")
+    # 卡73：2 h 标准档的两条新增负载 —— AI 通道轮询与定时辨识
+    parser.add_argument("--api", action="store_true",
+                        help="打开本地 HTTP API 并由独立线程持续读写（卡73 的 AI 通道长跑）")
+    parser.add_argument("--api-port", type=int, default=8399,
+                        help="API 端口；被占用会自动顺延，实际端口写进报告")
+    parser.add_argument("--api-token", default="soak-token",
+                        help="API token（非空即走 X-Token 校验路径）")
+    parser.add_argument("--api-poll-every", type=float, default=5.0,
+                        help="GET /api/status + /api/telemetry 的间隔（秒），0=不轮询")
+    parser.add_argument("--api-write-every", type=float, default=60.0,
+                        help="POST /api/pid 的间隔（秒），0=不写")
+    parser.add_argument("--ident-every", type=float, default=600.0,
+                        help="定时辨识（model_tracker）间隔（秒），0=不辨识")
+    parser.add_argument("--ident-window-min", type=float, default=5.0,
+                        help="每次辨识取多少分钟的遥测窗口")
     return parser
 
 
@@ -536,6 +945,11 @@ class SoakRun:
         self._tracemalloc = None
         self._tm_snapshots: List[tuple] = []
         self._tm_diff_path = ""
+        self._api_poller: Optional[ApiPoller] = None
+        self._api_rows: List[Dict[str, Any]] = []
+        self._api_events_path = ""
+        self._api_base = ""
+        self._api_port = 0
 
     # ---- 基础设施 ----
 
@@ -573,6 +987,8 @@ class SoakRun:
             "threads": self.proc.num_threads(),
             "errors": self.errors,
         }
+        if self._api_poller is not None:
+            row.update(self._api_poller.counters())
         if self._tracemalloc is not None:
             row["traced_mb"] = round(self._tracemalloc.get_traced_memory()[0] / CB, 2)
         # 界面侧指标全部容错读取：控件改名不该让长跑脚本崩
@@ -751,6 +1167,56 @@ class SoakRun:
         except Exception as exc:  # noqa: BLE001
             self._note_error("reconnect", exc)
 
+    # ---- API 轮询线程（卡73）----
+
+    def _start_api_poller(self) -> None:
+        """主窗口的 API 起来之后，才把轮询线程挂上（端口以实际绑定为准）。"""
+        if not self.args.api:
+            return
+        port = int(getattr(self.win, "_api_port", 0) or 0) if self.win is not None else 0
+        if port <= 0:
+            self._note_error(
+                "api.start",
+                RuntimeError("本地 API 未启动（端口 0）：本轮无法验证 API 长跑"),
+            )
+            return
+        self._api_port = port
+        self._api_base = f"http://127.0.0.1:{port}"
+        stem = os.path.splitext(os.path.abspath(self.csv_path))[0]
+        self._api_events_path = stem + ".api.csv"
+        drift = stem + ".drift.jsonl"
+        report_dir = stem + "-model_drift"
+        self._api_poller = ApiPoller(
+            self._api_base,
+            str(self.args.api_token),
+            self._api_events_path,
+            poll_every=self.args.api_poll_every,
+            write_every=self.args.api_write_every,
+            ident_every=self.args.ident_every,
+            ident_window_min=self.args.ident_window_min,
+            drift_path=drift,
+            report_dir=report_dir,
+            started_at=self.started,
+            deadline_s=self.duration_s,
+        )
+        self._api_poller.start()
+
+    def _stop_api_poller(self) -> None:
+        poller = self._api_poller
+        if poller is None:
+            return
+        try:
+            poller.stop()
+            poller.join(timeout=3.0)
+        except Exception as exc:  # noqa: BLE001
+            self._note_error("api.stop", exc)
+        # 线程已收口：把事件行拷出来留着做归纳（poller 自己不再被引用）
+        try:
+            self._api_rows = list(poller.rows)
+        except Exception:  # noqa: BLE001
+            self._api_rows = []
+        self._api_poller = None
+
     # ---- 启动 / 收尾 ----
 
     def _shutdown(self) -> None:
@@ -766,6 +1232,7 @@ class SoakRun:
                 timer.stop()
             except Exception:  # pragma: no cover
                 pass
+        self._stop_api_poller()
         win = self.win
         if win is None:
             return
@@ -805,7 +1272,14 @@ class SoakRun:
         # 配置隔离：长跑会写 ui 状态 / 预设，绝不能碰用户真实配置
         cfg_dir = os.path.dirname(os.path.abspath(self.csv_path))
         os.makedirs(cfg_dir, exist_ok=True)
-        os.environ["SERIALPID_CONFIG"] = os.path.join(cfg_dir, "soak-config.json")
+        config_path = os.path.join(cfg_dir, "soak-config.json")
+        os.environ["SERIALPID_CONFIG"] = config_path
+        if self.args.api:
+            # API 必须在主窗口构造之前就写进隔离配置里（配置只在启动时读一次）
+            try:
+                write_api_config(config_path, self.args.api_port, self.args.api_token)
+            except Exception as exc:  # noqa: BLE001 - 配置写不进去也要让长跑继续
+                self._note_error("api.config", exc)
 
         if not self.args.no_keep_awake:
             self.kept_awake = keep_awake()
@@ -822,8 +1296,11 @@ class SoakRun:
             self.app.processEvents()
             self._safe("connect", self.win._connect_btn.click)
             self._safe("heartbeat", lambda: self.win._worker.set_heartbeat(1.0, 3))
+            self._start_api_poller()
 
         self.sample("start")
+        if self._api_poller is not None:
+            self.sample("api-start")
 
         if self._tracemalloc is not None and self.args.tracemalloc_snapshots:
             for token in str(self.args.tracemalloc_snapshots).split(","):
@@ -894,9 +1371,36 @@ class SoakRun:
                 if self.mode == "baseline"
                 else f"内置模拟器 20Hz 遥测；每 {self.args.param_every:g}s 调参、"
                 f"每 {self.args.step_every:g}s 阶跃、每 {self.args.reconnect_every:g}s 断线重连"
+                + (
+                    f"；本地 API 每 {self.args.api_poll_every:g}s GET status+telemetry、"
+                    f"每 {self.args.api_write_every:g}s 写参数、每 {self.args.ident_every:g}s 定时辨识"
+                    if self.args.api
+                    else ""
+                )
+            ),
+            "api": (
+                {
+                    "base": self._api_base,
+                    "port": self._api_port,
+                    "token_required": bool(self.args.api_token),
+                    "poll_every": self.args.api_poll_every,
+                    "write_every": self.args.api_write_every,
+                    "ident_every": self.args.ident_every,
+                    "ident_window_min": self.args.ident_window_min,
+                    "events_csv": (
+                        os.path.relpath(os.path.abspath(self._api_events_path),
+                                        os.path.join(_HERE, ".."))
+                        if self._api_events_path else ""
+                    ),
+                }
+                if self.args.api
+                else {"enabled": False}
             ),
         }
         summary = summarize(self.recorder.rows, meta)
+        if self.args.api:
+            summary["api"] = summarize_api(self._api_rows)
+            summary["verdict"] = _overall_verdict(summary)
         with open(self.summary_path, "w", encoding="utf-8") as fh:
             fh.write(format_summary_md(meta, summary))
         self._write_tm_diff()
@@ -924,6 +1428,16 @@ class SoakRun:
             f"{summary['threads']['end']}（{summary['threads']['verdict']}）"
         )
         print(f"渲染：{summary['render_ms']['verdict']}")
+        api = summary.get("api")
+        if api:
+            ident = api["ident"]
+            print(
+                f"API：读 P95 {api['read_p95_ms']:.1f} ms、写 P95 {api['write_p95_ms']:.1f} ms"
+                f"（失败 status {api['kinds']['status']['fails']}+telemetry "
+                f"{api['kinds']['telemetry']['fails']} / 写 {api['kinds']['pid']['fails']}）"
+                if api["read_p95_ms"] is not None else "API：无有效调用"
+            )
+            print(f"辨识：{ident['runs']} 次，成功 {ident['ok']} 次（{api['verdict']}）")
         print(f"CSV {self.csv_path}")
         print(f"报告 {self.summary_path}")
         return summary

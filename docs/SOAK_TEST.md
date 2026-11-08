@@ -10,12 +10,15 @@
 | 目的 | 工具 | 时间尺度 | 判什么 |
 | --- | --- | --- | --- |
 | 数据管道 / 连接生命周期的等效载荷 | `tools/pressure_test.py`（见 [PRESSURE_TEST.md](PRESSURE_TEST.md)） | 秒级（几分钟跑完等效几小时的数据量） | 队列封顶后内存是否恒定、重连 N 次句柄是否累积 |
-| **真实挂机** | `tools/soak_test.py`（本文） | **墙钟 4 h / 8 h** | 内存曲线斜率、句柄 / 线程漂移、单帧渲染耗时是否爬升、偶发异常 |
+| **真实挂机** | `tools/soak_test.py`（本文） | **墙钟 2 h（日常标准档）/ 4 h / 8 h** | 内存曲线斜率、句柄 / 线程漂移、单帧渲染耗时是否爬升、偶发异常；2 h 档另判 API 延迟与定时辨识成功率（卡73） |
 
 两者不能互相替代：前者能证明"队列不涨"，但证明不了"第 5 小时开始变卡"。
 
 单点性能退化（单帧重绘 / 帧处理 / 辨识 / API P95）不归本文管，走 30 秒级的
 [`docs/BENCH.md`](BENCH.md) 与 `tools/bench.py`；本文只负责小时级的斜率与漂移。
+唯一例外是卡73 起纳入本文的 **API 长跑延迟分布**：BENCH 测的是单次 `/api/status`
+的回环 P95（毫秒级、无设备 ACK），本文测的是**几小时里持续读写**的 P50/P95/最大与失败数，
+两者口径不同，不要互相换算。
 
 ## 二、工具：`tools/soak_test.py`
 
@@ -27,10 +30,28 @@
 - 每 `--reconnect-every` 秒断开、3 s 后重连；
 - 帧日志环形缓冲（默认 2000 帧 ≈ 100 s 满载）与曲线队列（20000 点 ≈ 17 min 满载）全程跑满。
 
+卡73 起增加第二条负载——**本地 HTTP API + 定时辨识**（`--api` 打开，默认关）：
+
+- 主窗口按 `config.json` 的 `http_api` 段启 API；长跑把这一段写进**隔离配置**
+  `soak-config.json`（`--api-port` 默认 8399、`--api-token` 默认 `soak-token`），
+  所以鉴权路径（`X-Token`）真的是被验证的，而不是被 token 为空绕过；
+- 端口被占会自动顺延，**实际端口以 `win._api_port` 为准并写进报告**；
+- 轮询线程（`ApiPoller`）独立于 Qt 主循环：每 `--api-poll-every` 秒
+  `GET /api/status` + `GET /api/telemetry?limit=100`，每 `--api-write-every` 秒
+  `POST /api/pid`（要等设备 ACK），每 `--ident-every` 秒跑一次
+  `model_tracker.run_once`（只读采样、不下发，`--ident-window-min` 决定窗口）；
+- 线程**不写主 CSV**（Recorder 是单写者）：API 事件另开 `<csv>.api.csv`
+  （列 `t_s,kind,code,ms,ok,detail`），主 CSV 只取锁内计数快照
+  `api_calls / api_fails / ident_runs / ident_ok`；辨识记录落 `<csv>.drift.jsonl`，
+  每次辨识的图表落 `<csv>-model_drift/`。
+
 ### 采样（CSV 一行一个时刻）
 
 `t_s / event / rss_mb / traced_mb / handles / threads / render_ms / rtt_ms / fps /
-rx_frames / tx_frames / bad_frames / trace_frames / plot_points / buffer_points / log_rows / connected / errors`
+rx_frames / tx_frames / bad_frames / trace_frames / plot_points / buffer_points / log_rows / connected / errors /
+api_calls / api_fails / ident_runs / ident_ok`
+
+- 末尾四列是卡73 追加的 API 负载计数（旧 CSV 不受影响：只追加，不改既有列序）；
 
 - 默认 10 s 一次（`--sample-every`）：高频采样本身会扰动结果；
 - 事件时刻（param / step-start / step-stop / disconnect / reconnect / warmup-end / end）
@@ -51,6 +72,23 @@ rx_frames / tx_frames / bad_frames / trace_frames / plot_points / buffer_points 
 | 渲染耗时 | 后半段均值 / 前半段均值 ≤ 1.2 → 未爬升 | 只看均价会漏掉缓慢爬升，按前后半对比 |
 | 时长 | < 10 min 只算"跑通校验"，不给稳定性结论 | 前 17 分钟曲线队列仍在填充，判泄漏必然误报 |
 | 预热 | 判定窗口跳过前 60 s | Qt 线程池、字体/位图缓存、socket 池在启动期建立 |
+
+卡73 追加的三项（只在 `--api` 打开时判，单独一节写进报告）：
+
+| 指标 | 阈值 | 依据 |
+| --- | --- | --- |
+| API 读延迟 P95（status + telemetry） | ≤ 150 ms | 回环 + 只读内存快照；1.5 ms 的量级上留两个数量级余量，防的是"长时间跑后回环也堵" |
+| API 写延迟 P95（`POST /api/pid`） | ≤ 2500 ms | 写要等设备 ACK（固件超时 1 s 量级），与读**必须分账**，混算只会得到一个没意义的数字 |
+| 定时辨识成功率 | ≥ 90% | 成功率指"辨识流程跑通"（拿到数据、跑完拟合、写出记录），不是"拟合优度合格" |
+
+**失败调用计入 P95**：超时 / 5xx 本身就是最慢的延迟样本，把它们剔出去会让报告漏掉最坏的长尾
+（`pc/tests/test_soak_tool.py::test_api_latency_and_failures_are_summarized` 钉住这条口径：
+P50 反映常态、P95 包含失败）。
+
+**唯一的例外是链路状态**：断线重连期间 `POST /api/pid` 会返回 409 `not_connected`
+（上位机未连接设备，参数没有下发）。这是链路状态不是 API 缺陷，报告单列一栏
+"断线窗口 409 not_connected N 次"，不计入 API 判据的失败数——但**照记不隐瞒**，
+数量异常增长同样要在报告里解释。
 
 ### 运行卫生
 
@@ -181,6 +219,59 @@ Top 20 增长点逐条都能落到容量上限内：
 `MainWindow.__init__` 调一次，重连复用同一 worker——Qt 信号重复 connect 这条在架构上不成立。
 所以本卡**没有泄漏点可修**，只补了这条守住"重连 50 次不增长"的回归用例。
 
+### 3.5 2 小时标准档（卡73，新档位 + AI 通道长跑）
+
+档位决策：8 h（首次规划）→ 4 h 完成（结论无罪）→ 8 h 中途中止（用户关机）→
+**2 h 为日常标准档**，需要更强证据时才上 4 h。2 h 档的负载 = 既有 soak 负载
+（按卡73：每 10 s 调参、每 20 s 阶跃、每 25 s 断线重连）+ **本地 HTTP API 持续读写**
+（每 5 s GET、每 60 s 写参数）+ **每 10 分钟定时辨识**。
+
+**机制校验（5 分钟冒烟，`docs/soak/card73-smoke-20261108.*`）**：
+
+| 项 | 实测 |
+| --- | --- |
+| GET status / telemetry | 120 次，失败 0；P50 2.3 ms、P95 8.6 ms、最大 49.7 ms（首次调用含 server 首连） |
+| POST /api/pid | 9 次、失败 3 次，**全部是断线窗口的 409 `not_connected`**（与 4 次断线重连重合）；成功那几次 P50 21.8 ms、最大 279.4 ms（等 ACK） |
+| 定时辨识 | 2 次全跑通（367.6 ms/次），结论均为 `not_identifiable`（闭环数据 R²≈0，见§七） |
+| 事件链 | `api-start` → `param`×19 → `step-start/stop`×9 → `disconnect`×4 → `reconnect`×4 → `end` |
+| 脚本内异常 | 0 |
+
+冒烟证明三件事：API 线程真的在跑（不是"打开了但没人调"）、写参数真的等到了设备 ACK、
+辨识真的在 10 分钟节拍上被触发并写出 `.drift.jsonl`。
+
+**2 h 主跑**（2026-11-08 18:55 起，`docs/soak/soak-2h-20261108-1900.*`，2714 个采样点）：
+
+| 指标 | 实测 | 判定 |
+| --- | --- | --- |
+| 工作集 | 115.4 → 97.9 MB，峰值 133.2（t≈2831 s），斜率 −20.4 MB/h | 非单调：0–30 min 抬升 +33 MB/h、30–60 min 最大回落 −81 MB/h，后 30 min −3.5 MB/h（极差 2.8 MB）、后 60 min −6.65 MB/h；未开 tracemalloc，峰值不拆到具体缓冲 |
+| 句柄 / 线程 | 370→354（漂移 19）/ 42→36（漂移 7） | **超阈值但与重连锯齿吻合**：`handles≥370` 的 19 行全在 t=60.8–120.9 s 启动段；每周期断线点 357/37 → 重连点 361/39（+4/+2），287 次不累积；每 30 min 区间 355–367→355–364→354–364 逐段收窄（B-13 既有结论） |
+| 单帧渲染 | 1.34 → 1.36 ms（后/前 1.01；中位数口径 1.11→1.10、0.99），最大 42.52 ms | 未爬升；最大值出现在 t=3600.9 的 `disconnect` 采样行（断线瞬间单帧） |
+| 心跳 RTT | P50 7.5 ms / P95 10.7 ms | 正常 |
+| 收帧 / 坏帧 | 459（每次重连清零）/ 0 | 无坏帧 |
+| 脚本内异常 | **0** | 无 `.errors.log` |
+| API 读 | 2880 次、**0 失败**；P50 2.2 / P95 8.4 / 最大 104.7 ms | 远低于 150 ms 判据 |
+| API 写 | 119 次、22 次失败（**全部 409 `not_connected`**）；P50 38.0 / P95 79.7 / 最大 111.5 ms | 远低于 2500 ms；22 次每次距最近 `disconnect` 0.5–1.2 s，落在 3 s 断链窗口 |
+| 定时辨识 | 12 次、成功 11 次（91.7%）；P95 622 ms、最大 2081 ms | 达到 ≥90% 判据；`not_identifiable` 6 次属预期（闭环），1 次失败是工具收尾竞态（已修，见下） |
+| 事件 | param 719 / step-start 359 / step-stop 358 / disconnect 287 / reconnect 287 | 负载链完整 |
+
+**首跑暴露并当场修掉的工具缺陷**：最后一轮辨识在 `app.quit` 之后才连 API，
+记成一条假的 `CollectorError`（t=7202.9 s，`WinError 10061`）。修法是
+`ApiPoller.past_deadline()`：距本轮结束不足 60 s 不再起新动作（代价是最后一分钟
+少 12 次 GET，可接受）。3 分钟复核跑在 118 s 收尾、边界辨识未再发起、34 行事件 0 失败；
+`pc/tests/test_soak_tool.py::test_poller_skips_actions_in_teardown_window` 钉住。
+
+### 3.6 结论汇总
+
+- **档位可用**：2 h 档能跑满（1.98 h 判定窗口、2714 点），判定链路与报告生成一次跑通；
+- **内存**：无泄漏方向（30–60 min 最大回落 −81 MB/h、后 30 min −3.5 MB/h，末端 96.5–99.3 窄带）；
+- **句柄 / 线程**：漂移超阈值但**与 287 次重连的锯齿一一对应**（峰值只在启动 60 s 段，
+  每周期 +4/+2 后回落，区间值逐段收窄），按卡73 的口径与 B-13 既有结论不计新账；
+- **API（AI 通道长跑）首份基线**：读 P95 **8.4 ms**、写 P95 **79.7 ms**、读失败 **0/2880**；
+- **定时辨识基线**：成功率 **91.7%**（11/12）、P95 **622 ms**；
+- **诚实标注**：本轮前 40 分钟本机有其他卡的 pytest 与 Zephyr 构建并行（4–6 个 python 进程、
+  CPU 8–16%），该时段的 `render_ms` / RTT 不作绝对预算；后半段并行任务收口（2 个进程、CPU 3–10%）。
+
+
 ## 四、偶发异常怎么登记
 
 脚本不会让异常中断长跑（否则 8 小时就白跑了），但也**绝不吞掉**：
@@ -207,9 +298,23 @@ python tools\soak_test.py --hours 4 --out docs/soak/soak-4h.csv
 # 过夜 8 小时档（跑完自动写报告）
 python tools\soak_test.py --hours 8 --out docs/soak/soak-8h.csv
 
+# 日常标准档：2 小时 + 本地 API 持续读写 + 每 10 分钟定时辨识（卡73 主跑口径）
+python tools\soak_test.py --minutes 120 --api --api-port 8399 --api-token soak-token `
+  --api-poll-every 5 --api-write-every 60 --ident-every 600 --ident-window-min 5 `
+  --param-every 10 --step-every 20 --reconnect-every 25 --sample-every 10 `
+  --out docs\soak\soak-2h.csv
+
+# 只验证 API / 辨识链路是否挂得起来（5 分钟，间隔压短）
+python tools\soak_test.py --minutes 5 --api --api-poll-every 5 --api-write-every 30 --ident-every 120
+
 # 两档顺序跑（4h 后接 8h，约 12 小时；不要并行，两个实例互相抢 CPU）
 .\scripts\soak_night.ps1
 ```
+
+> 2 h 标准档**保留**每 25 s 断线重连（卡面第三节第 1 条要求），写法参数落在 3 s 断链窗口里
+> 会拿到 409 `not_connected`——这类失败**单列一栏、不计入 API 判据**，其余失败才进 problems。
+> `--api-port` 用 8399 是为了避开默认 8321（长稳时 8321 常被别的 API 用例占着）；
+> 若本机 `config.json` 用的是 8321，直接改 `--api-port 8321` 即可，判据不变。
 
 ## 六、怎么读 CSV
 
@@ -224,4 +329,9 @@ python tools\soak_test.py --hours 8 --out docs/soak/soak-8h.csv
 - 离屏渲染与真实窗口的合成路径不同，渲染耗时只能当作**相对趋势**，不能当绝对帧预算；
 - 同机并行跑 pytest / PyInstaller 会抬高 `render_ms`，报告中已注明测量时的并发情况；
 - 真实串口拔插、USB 掉电重枚举未纳入（没有硬件），仍属真机待验项；
-- 曲线队列 20000 点约 17 分钟才满载，因此 < 20 分钟的跑不判"满载后是否退化"。
+- 曲线队列 20000 点约 17 分钟才满载，因此 < 20 分钟的跑不判"满载后是否退化"；
+- 卡73 的辨识是**闭环**数据：模拟器里 PV 跟随 SP，5 分钟窗口常常没有可用的开环响应，
+  所以 `not_identifiable`（R² 过低）是**预期结论**而不是故障——这一项要的是"长跑里
+  定时辨识不崩、不抢主线程、不把遥测线程拖慢"，不是"每 10 分钟都能辨识成功一次"；
+- API 判据只覆盖回环与模拟器链路：真机 ACK 的实际长尾（串口 115200 / 固件调度）
+  要在板子在位后补测，不能拿本机的 P95 当准数。

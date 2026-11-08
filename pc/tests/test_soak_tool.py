@@ -232,3 +232,122 @@ def test_awake_flags_are_noop_off_windows(monkeypatch):
     monkeypatch.setattr(soak.sys, "platform", "linux")
     assert soak.keep_awake() is False
     soak.allow_sleep()  # 不抛异常即可
+
+
+# ---------------------------------------------------------------- API / 辨识（卡73）
+
+
+def _api_events(*rows):
+    return [
+        {"t_s": index * 5.0, "kind": kind, "code": code, "ms": ms, "ok": ok, "detail": detail}
+        for index, (kind, code, ms, ok, detail) in enumerate(rows)
+    ]
+
+
+def test_api_latency_and_failures_are_summarized():
+    rows = _api_events(
+        ("status", 200, 3.0, True, ""),
+        ("status", 200, 4.0, True, ""),
+        ("telemetry", 200, 9.0, True, ""),
+        ("telemetry", 200, 250.0, True, ""),
+        ("pid", 200, 120.0, True, ""),
+        ("pid", 504, 2100.0, False, "等 ACK 超时"),
+    )
+    summary = soak.summarize_api(rows)
+    assert summary["kinds"]["status"]["calls"] == 2
+    assert summary["kinds"]["pid"]["fails"] == 1
+    assert summary["kinds"]["pid"]["codes"] == [200, 504]
+    assert summary["read_p95_ms"] == pytest.approx(250.0, abs=1e-6)   # 读的 P95 只看读接口
+    # 失败的调用同样是延迟样本（超时就是最慢的那次），P50 才是"正常有多快"
+    assert summary["kinds"]["pid"]["p50"] == pytest.approx(120.0, abs=1e-6)
+    assert summary["write_p95_ms"] == pytest.approx(2100.0, abs=1e-6)   # 写单列一条线
+    assert "写参数" in summary["verdict"]
+
+
+def test_identify_status_mix_and_success_rate():
+    rows = _api_events(
+        ("identify", 200, 900.0, True, "ok|llm=禁用"),
+        ("identify", 200, 1100.0, True, "low_confidence|llm=禁用"),
+        ("identify", 200, 1500.0, True, "ok|llm=禁用"),
+    )
+    summary = soak.summarize_api(rows)
+    ident = summary["ident"]
+    assert ident["runs"] == 3 and ident["ok"] == 3
+    assert ident["statuses"] == {"low_confidence": 1, "ok": 2}
+    assert ident["p95_ms"] == pytest.approx(1500.0, abs=1e-6)
+    assert summary["verdict"] == "全部稳定"
+
+
+def test_low_identify_success_rate_is_flagged():
+    rows = _api_events(
+        ("identify", 200, 500.0, True, "ok"),
+        ("identify", 0, 900.0, False, "CollectorError|遥测为空"),
+    )
+    summary = soak.summarize_api(rows)
+    assert summary["ident"]["ok_rate"] == pytest.approx(0.5)
+    assert "辨识成功率" in summary["verdict"]
+
+
+def test_api_problems_show_up_in_overall_verdict():
+    summary = soak.summarize(_rows(4 * 3600), {})
+    summary["api"] = soak.summarize_api(
+        _api_events(("status", 200, 400.0, True, ""))
+    )
+    assert "API / 辨识" in soak._overall_verdict(summary)
+
+
+def test_not_connected_writes_are_not_counted_as_api_defects():
+    body = '{"ok": false, "error": "not_connected", "message": "上位机未连接设备"}'
+    rows = _api_events(
+        ("pid", 200, 50.0, True, ""),
+        ("pid", 409, 8.0, False, body),
+    )
+    summary = soak.summarize_api(rows)
+    assert summary["kinds"]["pid"]["fails"] == 1
+    assert summary["kinds"]["pid"]["not_connected"] == 1
+    assert summary["verdict"] == "全部稳定"   # 链路状态不算 API 缺陷
+
+
+def test_poller_skips_actions_in_teardown_window(tmp_path):
+    # 卡73 首跑在 t=7202.9 s 留下一条假"辨识失败"：最后一轮辨识在 app.quit 之后
+    # 才连 API，窗口已在拆。修法是最后 60 s 不再起新动作。
+    poller = soak.ApiPoller("http://127.0.0.1:8399", "", str(tmp_path / "e.api.csv"),
+                            poll_every=5.0, ident_every=600.0, deadline_s=7200.0)
+    try:
+        assert poller.past_deadline(7130.0) is False   # 还早：正常跑
+        assert poller.past_deadline(7200.5) is True    # 过点：不再起动作
+        assert poller.counters()["api_calls"] == 0
+    finally:
+        poller.stop()
+        poller._fh.close()
+
+
+def test_poller_without_deadline_never_blocks(tmp_path):
+    poller = soak.ApiPoller("http://127.0.0.1:8399", "", str(tmp_path / "e.api.csv"))
+    try:
+        assert poller.past_deadline(10_000.0) is False
+    finally:
+        poller.stop()
+        poller._fh.close()
+
+
+
+    path = tmp_path / "soak-config.json"
+    path.write_text('{"param_limits": {"kp": {"max": 500}}, "ui": {"window_width": 900}}',
+                    encoding="utf-8")
+    soak.write_api_config(str(path), 8399, "soak-token")
+    import json
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["http_api"] == {"enabled": True, "port": 8399, "token": "soak-token"}
+    assert payload["param_limits"]["kp"]["max"] == 500   # 别人的配置不能被清掉
+    assert payload["ui"]["window_width"] == 900
+
+
+def test_api_flags_default_off_and_have_intervals():
+    parser = soak._build_parser()
+    args = parser.parse_args(["--minutes", "5"])
+    assert args.api is False
+    assert args.api_poll_every == pytest.approx(5.0)
+    assert args.api_write_every == pytest.approx(60.0)
+    assert args.ident_every == pytest.approx(600.0)
+    assert args.api_token                       # 非空：默认就走 X-Token 路径

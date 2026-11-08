@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>对象模型漂移</title>
+<style>
+body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; margin: 24px; color: #222; }
+h1 { font-size: 20px; margin-bottom: 4px; }
+p.note { color: #666; font-size: 13px; }
+table { border-collapse: collapse; margin-top: 18px; font-size: 13px; }
+th, td { border: 1px solid #ddd; padding: 4px 10px; text-align: right; }
+th { background: #f5f5f5; }
+td:first-child, td:nth-child(2), td:last-child { text-align: left; }
+</style></head><body>
+<h1>对象模型漂移</h1>
+<p class="note">数值来自辨识引擎（card51），未做二次加工；图表只画引擎给出的参数。共 11 次辨识。</p>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="820" viewBox="0 0 880 820" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<rect width="880" height="820" fill="#ffffff"/>
+<text x="70" y="46" font-size="15" fill="#222">对象增益 K</text>
+<line x1="70" y1="64" x2="850" y2="64" stroke="#dddddd"/>
+<line x1="70" y1="194" x2="850" y2="194" stroke="#dddddd"/>
+<polyline points="70.0,189.6 148.0,66.0 226.0,65.3 304.0,64.0 382.0,66.0 538.0,65.7 616.0,76.2 694.0,194.0 850.0,182.6" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="189.6" r="3" fill="#2b6cb0"/>
+<circle cx="148.0" cy="66.0" r="3" fill="#2b6cb0"/>
+<circle cx="226.0" cy="65.3" r="3" fill="#2b6cb0"/>
+<circle cx="304.0" cy="64.0" r="3" fill="#2b6cb0"/>
+<circle cx="382.0" cy="66.0" r="3" fill="#2b6cb0"/>
+<circle cx="538.0" cy="65.7" r="3" fill="#2b6cb0"/>
+<circle cx="616.0" cy="76.2" r="3" fill="#2b6cb0"/>
+<circle cx="694.0" cy="194.0" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="182.6" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="174.6" font-size="12" fill="#2b6cb0" text-anchor="end">0.6898</text>
+<text x="62" y="70" font-size="11" fill="#666" text-anchor="end">0.9276</text>
+<text x="62" y="194" font-size="11" fill="#666" text-anchor="end">0.667</text>
+<text x="70" y="236" font-size="15" fill="#222">时间常数 τ1</text>
+<line x1="70" y1="254" x2="850" y2="254" stroke="#dddddd"/>
+<line x1="70" y1="384" x2="850" y2="384" stroke="#dddddd"/>
+<polyline points="70.0,313.6 148.0,254.0 226.0,254.0 304.0,254.0 382.0,254.0 538.0,254.0 616.0,384.0 694.0,334.0 850.0,334.0" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="313.6" r="3" fill="#2b6cb0"/>
+<circle cx="148.0" cy="254.0" r="3" fill="#2b6cb0"/>
+<circle cx="226.0" cy="254.0" r="3" fill="#2b6cb0"/>
+<circle cx="304.0" cy="254.0" r="3" fill="#2b6cb0"/>
+<circle cx="382.0" cy="254.0" r="3" fill="#2b6cb0"/>
+<circle cx="538.0" cy="254.0" r="3" fill="#2b6cb0"/>
+<circle cx="616.0" cy="384.0" r="3" fill="#2b6cb0"/>
+<circle cx="694.0" cy="334.0" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="334.0" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="326.0" font-size="12" fill="#2b6cb0" text-anchor="end">0.8906s</text>
+<text x="62" y="260" font-size="11" fill="#666" text-anchor="end">1.44</text>
+<text x="62" y="384" font-size="11" fill="#666" text-anchor="end">0.5472</text>
+<text x="70" y="426" font-size="15" fill="#222">时间常数 τ2（仅 SOPDT）</text>
+<line x1="70" y1="444" x2="850" y2="444" stroke="#dddddd"/>
+<line x1="70" y1="574" x2="850" y2="574" stroke="#dddddd"/>
+<polyline points="70.0,529.6 148.0,574.0 226.0,574.0 304.0,574.0 382.0,574.0 538.0,574.0 616.0,444.0 694.0,522.3 850.0,522.3" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="529.6" r="3" fill="#2b6cb0"/>
+<circle cx="148.0" cy="574.0" r="3" fill="#2b6cb0"/>
+<circle cx="226.0" cy="574.0" r="3" fill="#2b6cb0"/>
+<circle cx="304.0" cy="574.0" r="3" fill="#2b6cb0"/>
+<circle cx="382.0" cy="574.0" r="3" fill="#2b6cb0"/>
+<circle cx="538.0" cy="574.0" r="3" fill="#2b6cb0"/>
+<circle cx="616.0" cy="444.0" r="3" fill="#2b6cb0"/>
+<circle cx="694.0" cy="522.3" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="522.3" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="514.3" font-size="12" fill="#2b6cb0" text-anchor="end">4.363s</text>
+<text x="62" y="450" font-size="11" fill="#666" text-anchor="end">5.155</text>
+<text x="62" y="574" font-size="11" fill="#666" text-anchor="end">3.84</text>
+<text x="70" y="616" font-size="15" fill="#222">纯延迟 L</text>
+<line x1="70" y1="634" x2="850" y2="634" stroke="#dddddd"/>
+<line x1="70" y1="764" x2="850" y2="764" stroke="#dddddd"/>
+<polyline points="70.0,634.0 148.0,764.0 226.0,764.0 304.0,764.0 382.0,764.0 538.0,764.0 616.0,634.0 694.0,634.4 850.0,634.4" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="634.0" r="3" fill="#2b6cb0"/>
+<circle cx="148.0" cy="764.0" r="3" fill="#2b6cb0"/>
+<circle cx="226.0" cy="764.0" r="3" fill="#2b6cb0"/>
+<circle cx="304.0" cy="764.0" r="3" fill="#2b6cb0"/>
+<circle cx="382.0" cy="764.0" r="3" fill="#2b6cb0"/>
+<circle cx="538.0" cy="764.0" r="3" fill="#2b6cb0"/>
+<circle cx="616.0" cy="634.0" r="3" fill="#2b6cb0"/>
+<circle cx="694.0" cy="634.4" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="634.4" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="626.4" font-size="12" fill="#2b6cb0" text-anchor="end">1.818s</text>
+<text x="62" y="640" font-size="11" fill="#666" text-anchor="end">1.824</text>
+<text x="62" y="764" font-size="11" fill="#666" text-anchor="end">0.05</text>
+</svg>
+<table><tr><th>时间</th><th>模型</th><th>K</th><th>τ1(s)</th><th>τ2(s)</th><th>L(s)</th><th>R²</th><th>状态</th></tr><tr><td>2026-11-08T20:45:21+0800</td><td>SOPDT</td><td>0.689835</td><td>0.890634</td><td>4.3632</td><td>1.818</td><td>0.4651</td><td>not_identifiable</td></tr><tr><td>2026-11-08T20:35:21+0800</td><td>unknown</td><td>-</td><td>-</td><td>-</td><td>-</td><td>0.4299</td><td>not_identifiable</td></tr><tr><td>2026-11-08T20:25:21+0800</td><td>SOPDT</td><td>0.667009</td><td>0.890634</td><td>4.3632</td><td>1.818</td><td>0.4852</td><td>not_identifiable</td></tr><tr><td>2026-11-08T20:15:21+0800</td><td>SOPDT</td><td>0.903195</td><td>0.5472</td><td>5.15503</td><td>1.824</td><td>0.6423</td><td>not_identifiable</td></tr><tr><td>2026-11-08T20:05:21+0800</td><td>SOPDT</td><td>0.924231</td><td>1.44</td><td>3.84</td><td>0.05</td><td>1.0000</td><td>ok</td></tr><tr><td>2026-11-08T19:55:21+0800</td><td>unknown</td><td>-</td><td>-</td><td>-</td><td>-</td><td>0.4081</td><td>not_identifiable</td></tr><tr><td>2026-11-08T19:45:21+0800</td><td>SOPDT</td><td>0.92372</td><td>1.44</td><td>3.84</td><td>0.05</td><td>1.0000</td><td>ok</td></tr><tr><td>2026-11-08T19:35:21+0800</td><td>SOPDT</td><td>0.927632</td><td>1.44</td><td>3.84</td><td>0.05</td><td>1.0000</td><td>ok</td></tr><tr><td>2026-11-08T19:25:21+0800</td><td>SOPDT</td><td>0.925125</td><td>1.44</td><td>3.84</td><td>0.05</td><td>1.0000</td><td>ok</td></tr><tr><td>2026-11-08T19:15:21+0800</td><td>SOPDT</td><td>0.923629</td><td>1.44</td><td>3.84</td><td>0.05</td><td>1.0000</td><td>ok</td></tr><tr><td>2026-11-08T19:05:21+0800</td><td>SOPDT</td><td>0.675787</td><td>1.03101</td><td>4.28915</td><td>1.824</td><td>0.5079</td><td>not_identifiable</td></tr></table>
+</body></html>

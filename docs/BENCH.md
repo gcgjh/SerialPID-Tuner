@@ -19,6 +19,10 @@
 比例阈值 3× 与绝对值 3 ms 取较宽者；基线 1 ms 时不会因为 1.5 倍就误报。
 其余三项没有历史绝对预算，只按比例判断。
 
+`api_p95_ms` 只测**单次、无设备 ACK** 的 `/api/status` 回环。几小时持续读写下的
+读 / 写延迟分布（写要走 `/api/pid` 等 ACK，与读不同量级）和定时辨识成功率，
+由 [`docs/SOAK_TEST.md`](SOAK_TEST.md) 的卡73 章节按长跑口径判定，两边数字**不可互比**。
+
 ## 2. 跑法
 
 ```powershell
@@ -90,3 +94,5 @@ python tools\bench.py --compare --out dist\bench.json
   `pc/tests/test_bench_tool.py::test_injected_render_slowdown_trips_alarm`），
   不把"抽稀开销"本身当成机器无关的判据。
 - 首次运行会创建 QApplication 与 HTTP server；CI 需 `QT_QPA_PLATFORM=offscreen`。
+- 不测"长跑后的 API 延迟漂移"与"定时辨识成功率"：这两项要几小时才有判别力，
+  归 `docs/SOAK_TEST.md`（卡73 的 2 h 标准档）。本哨兵的 `api_p95_ms` 只防单点退化。

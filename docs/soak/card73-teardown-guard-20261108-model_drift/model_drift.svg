@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="820" viewBox="0 0 880 820" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<rect width="880" height="820" fill="#ffffff"/>
+<text x="70" y="46" font-size="15" fill="#222">对象增益 K</text>
+<line x1="70" y1="64" x2="850" y2="64" stroke="#dddddd"/>
+<line x1="70" y1="194" x2="850" y2="194" stroke="#dddddd"/>
+<text x="70" y="110" font-size="13" fill="#999">本窗口没有该参数（或全部不可辨识）</text>
+<text x="70" y="236" font-size="15" fill="#222">时间常数 τ1</text>
+<line x1="70" y1="254" x2="850" y2="254" stroke="#dddddd"/>
+<line x1="70" y1="384" x2="850" y2="384" stroke="#dddddd"/>
+<text x="70" y="300" font-size="13" fill="#999">本窗口没有该参数（或全部不可辨识）</text>
+<text x="70" y="426" font-size="15" fill="#222">时间常数 τ2（仅 SOPDT）</text>
+<line x1="70" y1="444" x2="850" y2="444" stroke="#dddddd"/>
+<line x1="70" y1="574" x2="850" y2="574" stroke="#dddddd"/>
+<text x="70" y="490" font-size="13" fill="#999">本窗口没有该参数（或全部不可辨识）</text>
+<text x="70" y="616" font-size="15" fill="#222">纯延迟 L</text>
+<line x1="70" y1="634" x2="850" y2="634" stroke="#dddddd"/>
+<line x1="70" y1="764" x2="850" y2="764" stroke="#dddddd"/>
+<text x="70" y="680" font-size="13" fill="#999">本窗口没有该参数（或全部不可辨识）</text>
+</svg>
