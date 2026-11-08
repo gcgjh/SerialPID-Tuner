@@ -381,6 +381,14 @@ python tools/ai_tune_demo.py
 - 不支持 `chunked`（没有 `Content-Length` → `400`），但也不会把连接挂住。
 - 坏 `Content-Length`（负数 / 非整数）→ `400 bad_request`；只有"真的超限"才是 413。
 - 深嵌套 JSON、400 位大整数 → 都是 `400`（不变量：**调用方输入问题永远不许变成 500**）。
+- **深嵌套的具体防线（卡56）**：请求体在进入 C 解析器之前，先由 `safe_json_loads()`
+  逐字节跟踪 `{` / `[` 的深度（字符串字面量与转义引号内的括号不计），超过 64 层直接
+  `400 json_nesting_too_deep`，不写设备；恰好 64 层放行。根因是 Python 3.13.3 的
+  `_json` C 解析器对超深嵌套可能**直接 abort 整个进程**、不抛 `RecursionError`，
+  Python 侧的 `except` 接不住；64 KiB 体积上限也拦不住“几百字节、几千层”的 payload。
+  所有 HTTP body 统一走 `safe_json_loads()` 这一个入口，库内不再散落 `json.loads(body)`，
+  并由 `test_api_security.py` 的静态用例守住。升级 Python 3.13.4+ 可复核，但**不是修复
+  方案的一部分**——防线必须在解析器之前。
 - 响应头：`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、
   `Connection: close`；`Server` 头不含解释器版本。
 - 每个响应都 `Connection: close`：HTTP/1.1 也不复用连接，省掉半个连接状态机。
