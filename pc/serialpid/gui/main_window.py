@@ -1723,4 +1723,6 @@ class MainWindow(QMainWindow):
         # card46：API 服务线程必须随窗口一起收口，别在退出时还挂着监听端口
         self._api.stop()
         self._worker.close()
+        # 仿真引擎也要收口：close() 不走“断开”按钮，漏停会让后台线程活到进程退出
+        self._stop_sim_engine()
         super().closeEvent(event)
