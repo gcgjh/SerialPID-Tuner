@@ -11,8 +11,9 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
 应用层，以及 STM32 HAL 集成示例。
 
 > 协议字节布局已冻结，见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)（v1.0）。
-> 当前版本：**0.2.3**（真机 + 长稳收口版，不发布）：PC 全链路、内置模拟器与
-> 帮助 / 引导齐备；ESP32 真机首联 1–5 步已实测（PONG / ACK / 50 ms 遥测 / NVS），
+> 当前版本：**0.2.4**（辨识与体验收口版，不发布）：PC 全链路、内置模拟器与
+> 帮助 / 引导齐备；新增瞬态自动辨识、IMC 模型基整定与四曲线显隐 / 事件日志导出，
+> 闭环两步法仍标实验性；ESP32 真机首联 1–5 步已实测（PONG / ACK / 50 ms 遥测 / NVS），
 > STM32H750 可烧录 HAL 工程保留但挂起。实物结论以 [`docs/bringup.md`](docs/bringup.md)
 > 与 [`docs/esp32_report_20261107_210212.md`](docs/esp32_report_20261107_210212.md) 为准。
 > 版本号的唯一来源是 `pc/serialpid/__init__.py` 的 `__version__`，本行与
