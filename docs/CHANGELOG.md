@@ -137,6 +137,19 @@
 - `POST /api/model/identify` 与 `GET /api/model` 的 `identify` 字段：纯计算、只读缓存，
   不下发任何设备参数；空缓冲区 `409`，窗口越界 `400`，闭环数据仍强制 `low_confidence`。
 
+### 新增（卡64 · 轻量性能基线哨兵）
+
+- `tools/bench.py`：30 秒级只测四项——曲线 `render_now`（20000 点单帧）、
+  `SimEngine.feed` 通信帧处理（1000 帧）、标准数据集辨识（492 点，耗时 + 增益误差 /
+  R²）、`/api/status` P95（100 次/轮 × 3 轮）；每项取中位数，输出单个 JSON。
+- `tools/bench-baseline.json` 入库并带环境标注；跨机器只比比例（render 3× 且
+  不低于 3 ms 原预算，其余 1.5×），不拿本机绝对值互判。
+- `--compare` 超阈值退出码 1，可直接挂本地 / 固定规格 runner；基线缺失提前退出 2。
+  基线更新必须单独提交并写明“为什么变快”，拒绝用抬基线掩盖退化。
+- CI 新增 `pc-bench` job：只跑 `--out` 上传趋势文件，不做硬比较（托管 runner 抖动）。
+- 新增 `pc/tests/test_bench_tool.py` 12 条；注入 10 ms 单帧慢化后 `--compare` 必报红。
+  口径与边界见 `docs/BENCH.md`。
+
 ### 修复（卡56/57 · 深层 JSON DoS 与模拟器量程）
 
 - **B-20（卡56）**：进 `json.loads` 前用 `safe_json_loads` 逐字节扫嵌套深度，超过 64 层

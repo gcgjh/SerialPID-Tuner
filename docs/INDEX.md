@@ -40,6 +40,7 @@
 | 文档 | 说明 |
 | --- | --- |
 | [TEST_REPORT.md](TEST_REPORT.md) | 当前验收测试报告（用例数、覆盖范围、结论） |
+| [BENCH.md](BENCH.md) | **轻量性能基线哨兵**：`tools/bench.py` 的四项指标、基线维护纪律与 CI 分工 |
 | [PRESSURE_TEST.md](PRESSURE_TEST.md) | **加速**压测口径：几分钟跑完等效数据量 / 重连次数，判数据管道与连接生命周期 |
 | [SOAK_TEST.md](SOAK_TEST.md) | **小时级**挂机压测：真实墙钟 4 h / 8 h，看内存、句柄、线程、渲染耗时是否随时间漂移 |
 | [telemetry/2026-11-07/](telemetry/2026-11-07/README.md) | 真机 A/B 原始遥测：Ki=0.05 基线、Ki=0.15 收敛、20000 帧满载窗口，含条件与分段口径 |

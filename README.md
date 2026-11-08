@@ -49,7 +49,9 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
 - **整定与验证工具**：`tools/sweep_params.py` 批量扫 Kp / Ki 并标振荡临界点；
   `tools/replay_frames.py` TCP 回放帧记录；`tools/pressure_test.py` 长稳压测；
   `tools/bringup_check.py` 把上板八步落成一条命令；`tools/walkthrough_35.py`
-  对 F1 帮助 / 首启向导 / 关于框做离屏自动走查并留截图与 `report.json`。
+  对 F1 帮助 / 首启向导 / 关于框做离屏自动走查并留截图与 `report.json`；
+  `tools/bench.py` 是 30 秒级性能基线哨兵（渲染 / 帧处理 / 辨识 / API 四项，
+  退化超阈值退出码 1，见 [`docs/BENCH.md`](docs/BENCH.md)）。
 - **真机工程**：`mcu/h7_board/` 为 STM32H750VBT6 可烧录 HAL 工程（`build.ps1` /
   `flash.ps1`），上板流程与判据见 [`docs/bringup.md`](docs/bringup.md)。
 - **内嵌 AI 通道**：启动时起一个只绑 `127.0.0.1` 的 HTTP API（默认 8321），外部
@@ -390,6 +392,8 @@ SerialPID-Tuner/
 │   ├── replay_frames.py          # 独立 TCP 回放服务（JSONL、倍速 / 循环）
 │   ├── pressure_test.py          # 长稳压测（gui / tcp / reconnect 三模式）
 │   ├── model_tracker.py          # 定时模型辨识 + 漂移记录/图 + LLM 报告（只读）
+│   ├── bench.py                  # 四项性能基线哨兵（渲染/帧/辨识/API，30 秒级）
+│   ├── bench-baseline.json       # 性能基线（带环境标注；更新须单独提交）
 │   ├── bringup_check.py          # 真机首联八步自动核对（--loopback / --nvm-*）
 │   ├── walkthrough_35.py         # 三对话框 + 主窗口自动走查（截图 + report.json）
 │   ├── gen_protocol_vectors.py   # 从 PC 协议生成 MCU 黄金向量

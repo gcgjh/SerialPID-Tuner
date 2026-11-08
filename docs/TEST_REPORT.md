@@ -258,3 +258,24 @@ cd pc; python -m pytest tests -q
 - 过程中有一次全量在 38% 处 `Fatal Python error: Aborted`（栈停在
   `sim/engine.py` 的 SimEngine 线程，与卡51 的纯 numpy 用例无关）；同树重跑即
   当次 750 全绿，按偶发记录，不计入卡51 回归。
+
+## 13. 卡64 轻量性能基线哨兵（本轮新增）
+
+- 新增 `tools/bench.py` 与 `tools/bench-baseline.json`，只测四个指标：
+  曲线 `render_now`（20000 点）、通信帧处理（1000 帧）、系统辨识（492 点，
+  耗时 + 增益误差 / R²）、API `/api/status` P95（100 次/轮 × 3 轮）。
+- 新增 `pc/tests/test_bench_tool.py`：**12 passed**（单文件，退出码 0）。
+  覆盖四指标名冻结、基线 schema / 环境标注、比例阈值、render 3 ms 绝对预算、
+  辨识精度与 status、缺指标、基线缺失快速退出 2、`--help`、基线 JSON 合法，
+  以及注入 10 ms 单帧慢化后 `--compare` 必须报红。
+- 首版基线（2026-11-08，Windows 11 / Python 3.13.3 / offscreen）：
+  render **0.6505 ms** / comm **7.203 µs/帧** / ident **73.3288 ms**
+  （R² 0.999958、增益误差 0.1652%）/ api P95 **1.0131 ms**。
+  紧接着 `--compare` 复跑：`[PASS] 基线比较`，退出码 0。
+- 全量（同树、含并行卡新增用例）：**874 passed, 6 skipped, 52 subtests passed
+  in 158.56s**。汇总行为全绿；退出阶段仍出现 pyqtgraph
+  `LabelItem.sizeHint()` 的 `_sizeHint` 噪声（与卡57 记录的 Qt 收尾噪声同类，
+  非用例失败），单文件复跑退出码 0，故按环境噪声记录。
+- 纪律与 CI 分工见 `docs/BENCH.md`：本地 / 固定规格 runner 跑 `--compare`，
+  CI 的 `pc-bench` job 只上传趋势文件，不把托管 runner 的抖动当发布门槛。
+

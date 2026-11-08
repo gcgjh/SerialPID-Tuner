@@ -1,0 +1,50 @@
+{
+  "schema": "serialpid-bench-baseline/1",
+  "generated_at": "2026-11-08T07:17:10.847302+00:00",
+  "environment": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "machine": "llh",
+    "python": "3.13.3",
+    "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+    "cpu_count": 32,
+    "qt_platform": "offscreen"
+  },
+  "limits": {
+    "render_frame_ms": {
+      "rel": 3.0,
+      "abs": 3.0
+    },
+    "comm_frame_us": {
+      "rel": 1.5
+    },
+    "ident_ms": {
+      "rel": 1.5
+    },
+    "api_p95_ms": {
+      "rel": 1.5
+    }
+  },
+  "metrics": {
+    "render_frame_ms": {
+      "unit": "ms",
+      "value": 0.6505
+    },
+    "comm_frame_us": {
+      "unit": "us/frame",
+      "value": 7.203
+    },
+    "ident_ms": {
+      "unit": "ms",
+      "value": 73.3288
+    },
+    "api_p95_ms": {
+      "unit": "ms",
+      "value": 1.0131
+    }
+  },
+  "checks": {
+    "ident_status": "ok",
+    "ident_gain_error_pct": 0.1652,
+    "ident_r2": 0.999958
+  }
+}
