@@ -252,9 +252,9 @@ cd pc; python -m pytest tests -q
   同对象 878 s 段给实验性 `K=0.193 / τ1=142 s / D≈45 s / τ_eff=186 s / R²=0.925`，
   状态 `low_confidence`。导出在 `docs/ident/`，口径见 `docs/IDENTIFICATION.md`。
 - 全量（2026-11-08，与卡52–55 同树，**未使用 `--deselect`**）：
-  **750 passed, 6 skipped, 52 subtests passed in 142.73s**，退出码 0，
-  日志 `docs/soak/full-ident4.log`。卡54 收口时补上卡55 的 fw_ver 守护用例后为
-  **750 passed**（见 §11 收口记录）。
+  **844 passed, 6 skipped, 52 subtests passed in 151.35s**，退出码 0，
+  日志 `docs/soak/full-card60c.log`（卡60 复跑；含并行落盘的 API 辨识 / 固件一致性用例）。卡54 收口时补上卡55 的 fw_ver 守护用例后为
+  **844 passed**（见 §11 收口记录）。
 - 过程中有一次全量在 38% 处 `Fatal Python error: Aborted`（栈停在
   `sim/engine.py` 的 SimEngine 线程，与卡51 的纯 numpy 用例无关）；同树重跑即
-  750 全绿，按偶发记录，不计入卡51 回归。
+  当次 750 全绿，按偶发记录，不计入卡51 回归。
