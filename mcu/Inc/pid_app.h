@@ -114,6 +114,14 @@ typedef struct {
     uint32_t nvm_dirty_ms;
     bool     nvm_fail;
 
+    /* B-01 状态机：control_enabled=false 即 PONG.status=IDLE（未进入控制循环）。
+       stopped=true 表示显式停机后保持空闲，tick 不会自动恢复；只有收到新的
+       PID_SET / SP_SET / STEP_START 才重新使能。初始化后第一拍 tick 之前也
+       处于 IDLE（stopped 为 false，tick 会自动进入 RUNNING，保持上电自运行
+       的既有行为）。 */
+    bool     control_enabled;
+    bool     stopped;
+
     bool     step_active;
     uint32_t step_t0;
     uint32_t step_hold;
@@ -147,7 +155,12 @@ void pid_app_poll(pid_app_t *app);
 /** 主循环每圈调用：控制节拍、遥测上报、延迟落 Flash */
 void pid_app_tick(pid_app_t *app, uint32_t now_ms);
 
-/** 停机：退出阶跃测试、输出置安全值（默认 out_min）、清控制状态 */
+/**
+ * @brief  停机：退出阶跃测试、输出置安全值（默认 out_min）、PONG.status=IDLE
+ *
+ * 停机后 tick 只继续遥测与 NVM 延迟落盘，不会自动恢复控制；下一条有效
+ * PID_SET / SP_SET / STEP_START 才回到 RUNNING。
+ */
 void pid_app_stop(pid_app_t *app);
 
 #ifdef __cplusplus

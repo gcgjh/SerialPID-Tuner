@@ -176,7 +176,7 @@ int main(void)
     CHECK(g_n == 1u, "PING 回一帧 PONG");
     CHECK(g_n == 1u && g_type[0] == PID_PKT_PONG, "PONG 类型 0x02");
     CHECK(g_n == 1u && g_len[0] == 2u, "PONG 载荷 2 字节");
-    CHECK(g_n == 1u && g_pl[0][1] == PID_STATUS_RUNNING, "PONG.status=RUNNING");
+    CHECK(g_n == 1u && g_pl[0][1] == PID_STATUS_IDLE, "PONG.status=IDLE（首拍前未开始控制）");
 
     /* 2) PID_SET -> PID_ACK(result=0, 回显参数) */
     printf("[App: PID_SET/ACK]\n");
@@ -198,6 +198,12 @@ int main(void)
         CHECK(f32_close(pid_read_f32le(&g_pl[0][12]), 30.0f), "ACK 回显 SP");
     }
 
+    /* 2b) 有效 PID_SET 应把 IDLE 拉回 RUNNING（B-01 恢复路径） */
+    n = pid_frame_encode(buf, sizeof(buf), PID_PKT_PING, NULL, 0u);
+    feed(&app, buf, n);
+    drain_tx(&app);
+    CHECK(g_n == 1u && g_pl[0][1] == PID_STATUS_RUNNING, "PID_SET 后 PONG.status=RUNNING");
+
     /* 3) STEP_START -> STEP_EVENT(RUNNING) */
     printf("[App: STEP_START]\n");
     uint8_t spl[8];
@@ -208,6 +214,12 @@ int main(void)
     drain_tx(&app);
     CHECK(g_n == 1u && g_type[0] == PID_PKT_STEP_EVENT, "EVENT 类型 0x32");
     CHECK(g_n == 1u && g_pl[0][0] == PID_PHASE_RUNNING, "EVENT.phase=RUNNING");
+
+    /* 3b) 阶跃进行中 PONG.status 必须是 STEPPING */
+    n = pid_frame_encode(buf, sizeof(buf), PID_PKT_PING, NULL, 0u);
+    feed(&app, buf, n);
+    drain_tx(&app);
+    CHECK(g_n == 1u && g_pl[0][1] == PID_STATUS_STEPPING, "阶跃中 PONG.status=STEPPING");
 
     /* 4) 跑 1.5s 节拍：阶跃保持结束应回 DONE，并持续上报遥测 */
     printf("[App: tick / telemetry / step done]\n");
@@ -275,6 +287,22 @@ int main(void)
     CHECK(f32_close(app.sp, -100000.0f), "SP_SET 越界旧 SP 不变");
     send_sp_set(&app, 100000.0f); /* 边界值接受，且 SP_SET 不应答 */
     CHECK(g_n == 0u && f32_close(app.sp, 100000.0f), "SP_SET 边界值生效");
+
+    /* 7b) 显式 STOP 后必须是 IDLE，且 tick 不会自行恢复；有效命令才恢复 */
+    printf("[App: explicit stop -> IDLE]\n");
+    pid_app_stop(&app);
+    n = pid_frame_encode(buf, sizeof(buf), PID_PKT_PING, NULL, 0u);
+    feed(&app, buf, n);
+    drain_tx(&app);
+    CHECK(g_n == 1u && g_pl[0][1] == PID_STATUS_IDLE, "pid_app_stop 后 PONG.status=IDLE");
+    pid_app_tick(&app, 2000u);
+    drain_tx(&app);
+    CHECK(app.control_enabled == false && app.stopped == true, "STOP 后 tick 不自行恢复控制");
+    send_sp_set(&app, 20.0f);
+    n = pid_frame_encode(buf, sizeof(buf), PID_PKT_PING, NULL, 0u);
+    feed(&app, buf, n);
+    drain_tx(&app);
+    CHECK(g_n == 1u && g_pl[0][1] == PID_STATUS_RUNNING, "有效 SP_SET 后恢复 RUNNING");
 
     /* 8) NVM 上电复核：历史快照 Kp=1e9 必须丢弃，回落默认值 */
     printf("[App: NVM range]\n");

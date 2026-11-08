@@ -103,10 +103,24 @@ static void app_send_error(pid_app_t *app, uint8_t code, const char *msg)
     app_send_raw(app, out, n);
 }
 
+/* B-01 状态机的唯一使能入口：任何“要继续控制”的有效命令都走这里，
+   避免 PID_SET / SP_SET / STEP_START 各写一份标志导致语义分叉。 */
+static void app_enable_control(pid_app_t *app)
+{
+    app->control_enabled = true;
+    app->stopped = false;
+}
+
 static uint8_t app_status(const pid_app_t *app)
 {
     /* 与冻结协议一致：0 空闲 / 1 运行 / 2 阶跃中；NVM 故障走 ERROR 帧上报，不占 status 位 */
-    return app->step_active ? PID_STATUS_STEPPING : PID_STATUS_RUNNING;
+    if (app->step_active) {
+        return PID_STATUS_STEPPING;
+    }
+    if (!app->control_enabled) {
+        return PID_STATUS_IDLE;
+    }
+    return PID_STATUS_RUNNING;
 }
 
 static void app_send_pong(pid_app_t *app)
@@ -168,6 +182,11 @@ static void app_run_control(pid_app_t *app, uint32_t now_ms)
 {
     uint32_t elapsed = now_ms - app->t_ctrl;
     float    dt;
+
+    /* IDLE：不进入控制循环，但遥测与 NVM 延迟落盘仍在 tick 里继续 */
+    if (!app->control_enabled) {
+        return;
+    }
 
     if (elapsed < PID_CTRL_PERIOD_MS) {
         return;
@@ -242,6 +261,7 @@ static void app_handle_pid_set(pid_app_t *app, const pid_frame_t *f)
     pid_set_gains(&app->pid, kp, ki, kd);
     app->sp = sp;
     app_mark_dirty(app);
+    app_enable_control(app);   /* B-01：有效参数帧把 IDLE 拉回 RUNNING */
 
     {
         uint8_t  out[PID_MAX_FRAME];
@@ -271,6 +291,7 @@ static void app_handle_sp_set(pid_app_t *app, const pid_frame_t *f)
 
     app->sp = sp;
     app_mark_dirty(app);
+    app_enable_control(app);   /* B-01：有效 SP_SET 同样视为“开始控制” */
     /* 协议未定义 SP_SET 的应答；PID_ACK 仅用于 0x10 */
 }
 
@@ -303,6 +324,7 @@ static void app_handle_step_start(pid_app_t *app, const pid_frame_t *f)
     app->step_hold = hold;
     app->step_t0 = app->now_ms;
     app->step_active = true;
+    app_enable_control(app);   /* B-01：阶跃测试也必须先退出 IDLE */
 
     app_send_step_event(app, PID_PHASE_RUNNING, app->now_ms);  /* 开始 → 运行中 */
 }
@@ -316,6 +338,8 @@ static void app_handle_reset(pid_app_t *app)
 
     /* 没有硬复位钩子时做软复位：回到安全状态并回 PONG */
     app->step_active = false;
+    app->control_enabled = false;
+    app->stopped = false;   /* 等同重启：下一拍 tick 自动进入 RUNNING */
     app->out = app->pid.cfg.out_min;
     pid_reset(&app->pid, app->out);
     if (app->io.write_output != NULL) {
@@ -455,6 +479,12 @@ void pid_app_tick(pid_app_t *app, uint32_t now_ms)
 
     app->now_ms = now_ms;
 
+    /* B-01：初始化后、第一拍 tick 之前是 IDLE；第一拍自动进入控制循环，
+       保持“上电即自运行”的既有行为。显式 stop 后 stopped=true，这里不恢复。 */
+    if (!app->control_enabled && !app->stopped) {
+        app->control_enabled = true;
+    }
+
     if (app->io.read_pv != NULL) {
         float pv = app->io.read_pv(app->io.ctx);
 
@@ -504,6 +534,8 @@ void pid_app_stop(pid_app_t *app)
     }
 
     app->step_active = false;
+    app->control_enabled = false;
+    app->stopped = true;    /* 显式停机：保持 IDLE，直到下一条有效控制命令 */
     app->out = app->pid.cfg.out_min;
     app->err = app->sp - app->pv;
 
