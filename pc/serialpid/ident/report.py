@@ -68,13 +68,24 @@ def markdown(result: IdentResult, title: str = "辨识报告") -> str:
             "",
         ]
     if result.models_tried:
-        lines += ["## 候选模型（粗网格 + 坐标下降）", "",
-                  "| 模型 | 增益 | τ1 (s) | τ2 (s) | 延迟 (s) | R² |", "| --- | --- | --- | --- | --- | --- |"]
-        for m in result.models_tried:
-            lines.append(
-                f"| {m['kind']} | {m['gain']:.4g} | {m['tau1_s']:.4g} | "
-                f"{m['tau2_s']:.4g} | {m['delay_s']:.4g} | {m['r2']:.4f} |"
-            )
+        if result.status == "not_identifiable":
+            lines += ["## 候选模型（只作诊断，参数不采用）", "",
+                      "> 本次判定不可辨识：下表只保留拟合优度，用于说明为什么不给参数；",
+                      "> 增益/时间常数是过拟合噪声的产物，**不要引用**。", "",
+                      "| 模型 | R² | RMSE | AIC |", "| --- | --- | --- | --- |"]
+            for m in result.models_tried:
+                lines.append(
+                    f"| {m['kind']} | {m['r2']:.4f} | {m['rmse']:.5g} | {m['aic']:.1f} |"
+                )
+        else:
+            lines += ["## 候选模型（粗网格 + 坐标下降）", "",
+                      "| 模型 | 增益 | τ1 (s) | τ2 (s) | 延迟 (s) | R² |",
+                      "| --- | --- | --- | --- | --- | --- |"]
+            for m in result.models_tried:
+                lines.append(
+                    f"| {m['kind']} | {m['gain']:.4g} | {m['tau1_s']:.4g} | "
+                    f"{m['tau2_s']:.4g} | {m['delay_s']:.4g} | {m['r2']:.4f} |"
+                )
         lines.append("")
     if seg:
         lines += ["## 数据段", "",

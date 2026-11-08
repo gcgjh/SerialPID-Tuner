@@ -226,6 +226,18 @@ def _fit_once(kind: str, u: np.ndarray, y: np.ndarray, y0: float, dt: float,
                     best = (sse, float(tau1), float(tau2), int(d), gain)
 
     sse, tau1, tau2, d, gain = best
+    # 延迟在粗网格上只有 9 档，间隔可能是几十拍；先在该档 ±1 格内逐拍细扫，
+    # 否则坐标下降的 ±2 拍根本够不到真正的延迟（真机 456 的 116 s 就是这样漏掉的）。
+    span = max(1, int(np.ceil(max_delay / 8.0)))
+    for _ in range(3):
+        best_d = (sse, d)
+        for dd in range(max(0, d - span), min(max_delay, d + span) + 1):
+            _, s, _, _ = _eval(kind, tau1, tau2, dd * dt, u, y, y0, dt)
+            if s < best_d[0]:
+                best_d = (s, dd)
+        if best_d[0] >= sse - 1e-12:
+            break
+        sse, d = best_d
     # 坐标下降：先 delay ±2/±1，再 tau 在对数区间内黄金分割
     def sse_at(t1: float, t2: float, dd: int) -> float:
         _, s, _, _ = _eval(kind, t1, t2, dd * dt, u, y, y0, dt)
