@@ -49,7 +49,9 @@
 | `tools/pressure_test.py` | 长稳压测（gui / tcp / reconnect 三模式，加速等效） | 已写 | 缺失 | 缺失 | 口径见 `docs/PRESSURE_TEST.md`；只进 README 功能列表 |
 | `tools/soak_test.py` | 小时级挂机压测（真实墙钟 4 h / 8 h，CSV 采样 + 判定 + 报告） | 缺失 | 缺失 | 已写（未发布段） | 口径见 `docs/SOAK_TEST.md`；`scripts/soak_night.ps1` 顺序跑两档 |
 | `tools/bringup_check.py` | 真机首联八步自动核对（回环 / NVM 写读） | 已写 | 已写（11） | 已写 | 报告与原始帧落盘；见 `docs/bringup.md` |
-| `tools/ai_tune_demo.py` | AI 自动调参演示（读 → 判 → 写 → 观察 → 回滚 → Markdown 报告） | 缺失 | 缺失 | 已写（未发布段） | 安全规范与端点见 `docs/AI_API.md` |
+| `tools/ai_tune_demo.py` | AI 自动调参演示（读 → 判 → 写 → 观察 → 回滚 → Markdown 报告） | 缺失 | 缺失 | 已写（0.2.2） | 安全规范与端点见 `docs/AI_API.md`；已在模拟器 + 真实 API 跑通，报告落 `docs/ai_tune/` |
+| `pc/serialpid/ident/` | 系统辨识：`(t, OUT, PV)` → FOPDT / SOPDT 参数 + R²/残差 | 缺失 | 缺失 | 已写（0.2.2） | `python -m serialpid.ident <csv>`；纯 numpy、无 scipy；口径与真机结论见 `docs/IDENTIFICATION.md` |
+| `tools/model_tracker.py` | 定时模型辨识与漂移跟踪（只读：只发 GET，不写参数） | 缺失 | 缺失 | 已写（0.2.2） | 依赖 `serialpid.ident.identify`；用法与边界见 `docs/MODEL_TRACKING.md` |
 | `tools/walkthrough_35.py` | 三对话框 + 主窗口自动走查（截图 + report.json） | 已写 | 缺失 | 已写 | 证明"按键真弹窗、向导真能翻"，不替代人工点验 |
 | `tools/make_screenshots.py` | 离屏重生成六张标准截图 | 已写（结构） | 已写（各章配图） | 已写 | 显式加载中文字体，避免方块 |
 | `tools/make_wiring_diagram.py` | 生成 USB-TTL 接线示意图 | 已写（结构） | 已写（11） | 已写 | 1600×840 |

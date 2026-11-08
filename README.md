@@ -11,7 +11,7 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
 应用层，以及 STM32 HAL 集成示例。
 
 > 协议字节布局已冻结，见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)（v1.0）。
-> 当前版本：**0.2.2**（真机 + 长稳版，不发布）：PC 全链路、内置模拟器与
+> 当前版本：**0.2.3**（真机 + 长稳收口版，不发布）：PC 全链路、内置模拟器与
 > 帮助 / 引导齐备；ESP32 真机首联 1–5 步已实测（PONG / ACK / 50 ms 遥测 / NVS），
 > STM32H750 可烧录 HAL 工程保留但挂起。实物结论以 [`docs/bringup.md`](docs/bringup.md)
 > 与 [`docs/esp32_report_20261107_210212.md`](docs/esp32_report_20261107_210212.md) 为准。
@@ -52,6 +52,15 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
   对 F1 帮助 / 首启向导 / 关于框做离屏自动走查并留截图与 `report.json`。
 - **真机工程**：`mcu/h7_board/` 为 STM32H750VBT6 可烧录 HAL 工程（`build.ps1` /
   `flash.ps1`），上板流程与判据见 [`docs/bringup.md`](docs/bringup.md)。
+- **内嵌 AI 通道**：启动时起一个只绑 `127.0.0.1` 的 HTTP API（默认 8321），外部
+  AI / 脚本可在真机运行时读状态 / 遥测 / 帧日志 / CSV，并按与界面**同一条**
+  「下发 → 等 ACK」路径写 PID 与 SP；顶部有 `API :端口` 小字，菜单可一键关闭。
+  没有原始帧写入口。详见[内嵌 HTTP API](#内嵌-http-api给外部-ai--脚本)。
+- **定时模型辨识与漂移报告**：`tools/model_tracker.py` 按间隔截取历史遥测，
+  调辨识引擎记录对象模型（K / τ1 / τ2 / L）随时间的漂移，生成四面板 SVG/HTML
+  曲线与 Markdown 报告；可选接 OpenAI 兼容 LLM 写诊断（无密钥/无网络自动降级
+  为纯数值报告），**全程只读、不下发任何参数**；GUI 的 `GET /api/model` 可读
+  最近结果。详见 [`docs/MODEL_TRACKING.md`](docs/MODEL_TRACKING.md)。
 - **深色主题**：内置统一配色的深色界面，曲线颜色与面板配色集中在 `gui/theme.py`。
 
 ## 快速开始
@@ -205,6 +214,86 @@ sudo dnf install -y mesa-libGL mesa-libEGL                     # Fedora
 ..\.venv\Scripts\python.exe scripts\check_artifact_freshness.py --require
 ```
 
+## 内嵌 HTTP API（给外部 AI / 脚本）
+
+程序启动时会起一个**只绑回环**的 HTTP 服务，让外部脚本或 AI 在 PID 真机运行时
+读遥测、读帧日志，并下发参数——不用去点界面，也不用再开一个串口（串口已被上位机
+独占）。顶部状态栏的 `API :端口` 小字就是它；不想要时用
+**「工具 → 关闭本地 API」** 立即停掉（端口当场释放），开关状态记进 `config.json`。
+
+> 逐字段契约、错误码表、Python 示例与「自动调参安全规范」见
+> [`docs/AI_API.md`](docs/AI_API.md)；本节只给上手必需的部分。
+
+- 默认地址 `http://127.0.0.1:8321`；端口被占会自动顺延（顶部小字与日志会写明
+  实际端口，`GET /api/status` 的 `api.port_note` 也能看到原因）。
+- **绝不绑 0.0.0.0**：这个通道只服务本机，不是对外接口。
+- `config.json` 的 `http_api` 段：`{"enabled": true, "port": 8321, "token": ""}`。
+  `token` 非空时所有 `/api/*` 请求必须带 `X-Token` 头（比较用常量时间）。
+- 自动化测试/无人值守场景可设环境变量 `SERIALPID_NO_API=1` 跳过自动启动。
+
+### 端点
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/api/status` | 连接状态、通道、链路统计、最近样本、最近一次 ACK 的参数、固件版本、API 端口 |
+| GET | `/api/telemetry?limit=N` | 最近 N 条遥测（默认 100，上限 5000，`t_ms` 升序） |
+| GET | `/api/telemetry/csv` | 与界面「导出 CSV」**同一份实现**：UTF-8 BOM + CRLF + 六位小数 |
+| GET | `/api/frames?limit=N` | 帧日志（方向 / 类型 / 载荷十六进制 / 解析摘要，默认 100，上限 5000） |
+| GET | `/api/model?limit=N` | 最近一次模型辨识结果 + 漂移历史摘要（默认 10，上限 100；无记录时 `available:false`） |
+| POST | `/api/pid` | 下发 Kp/Ki/Kd/SP，**等设备 PID_ACK** 才返回 |
+| POST | `/api/sp` | 只改设定值（`SP_SET` 没有独立 ACK，靠遥测回显确认） |
+| POST | `/api/step` | 二期功能，当前固定返回 `501 not_implemented` |
+
+### 写入口径（为什么它安全）
+
+API 的写请求走的是**界面上那颗「下发」按钮的同一个函数**
+（`ParamPanel.send_pid` → `CommCore.send` → `PID_ACK` 回显），没有任何"直接
+往串口写原始帧"的入口，也不存在绕过量程校验的第二条路径：
+
+- 先按 `config.json` 的 `param_limits` 校验（与界面输入框同源，默认 Kp/Ki/Kd
+  0–100、SP ±1000），`Kp=1e9` 这类值直接 `400 invalid_param`；
+- 再经协议层的 float32 有限性校验（NaN / Inf 打不出去）；
+- 下发动作由 HTTP 线程投递回 **Qt 主线程**执行，HTTP 线程不碰任何界面对象；
+- 等 ACK 默认 2 s，超时返回 `504 ack_timeout` 并提示「结果未知，请查
+  `GET /api/status`」——帧可能还在路上，**不要把超时当成失败去重发**。
+
+状态码：`200` 成功 / `400` 参数非法或设备拒绝 / `409` 未连接（没下发） /
+`504` 等 ACK 超时（结果未知）/ `501` 二阶功能未实现 / `405` 方法不对 / `404` 未知路径。
+
+### curl 示例（Windows PowerShell 用 `curl.exe`）
+
+```powershell
+# 看状态（含链路质量、最近样本、最近一次 ACK 的参数）
+curl.exe http://127.0.0.1:8321/api/status
+
+# 最近 20 条遥测
+curl.exe "http://127.0.0.1:8321/api/telemetry?limit=20"
+
+# 导出 CSV（字节与界面导出一致）
+curl.exe http://127.0.0.1:8321/api/telemetry/csv -o telemetry.csv
+
+# 下发 PID（真机运行中；等设备 ACK，成功时回显四个数）
+curl.exe -X POST http://127.0.0.1:8321/api/pid `
+  -H "Content-Type: application/json" `
+  -d '{"kp":3.2,"ki":0.15,"kd":0.4,"sp":32.0}'
+
+# 只改设定值（靠遥测回显确认）
+curl.exe -X POST http://127.0.0.1:8321/api/sp `
+  -H "Content-Type: application/json" -d '{"sp":26.0}'
+
+# 配了 token 时，每个请求加（GET/POST 都要）
+curl.exe -H "X-Token: 你的token" http://127.0.0.1:8321/api/status
+```
+
+### 限制
+
+- 只有 `GET /api/status` 的 `params.source` 能告诉你值从哪来：`ack` = 最近一次
+  设备 ACK 回显（真正生效的值），`ui` = 界面输入框当前值（还没下发过）。
+  固件没有 `PID_GET` 读回包，所以"设备上电后自带的参数"这一项拿不到。
+- `POST /api/sp` 的 `200` 语义是"遥测已回显目标 SP"（`confirmed_by: telemetry`），
+  不是设备 ACK。
+- 遥测与帧日志都来自内存环形缓冲，重启程序即清空。
+
 ## 测试
 
 ### PC 侧离线测试
@@ -212,10 +301,17 @@ sudo dnf install -y mesa-libGL mesa-libEGL                     # Fedora
 ```powershell
 cd pc
 python -m pytest tests/ -q
+
+# 只跑内嵌 API（服务端路由/鉴权/校验 + GUI 读写闭环、50 并发）
+python -m pytest tests/test_api_server.py tests/test_api_bridge.py -q
+
+# 定时辨识器（假引擎契约 + LLM 降级 + 只读边界）
+python -m pytest tests/test_model_tracker.py -q
 ```
 
 覆盖：协议编解码与 CRC 标准向量、TCP 自收发闭环、阶跃分析、Z-N 整定、
-模拟器集成闭环、GUI 离屏冒烟。
+模拟器集成闭环、GUI 离屏冒烟、内嵌 HTTP API（含 CSV 与界面导出字节一致）、
+定时模型辨识与漂移报告（含 LLM 降级 / 只读防回归）。
 
 ### MCU 侧主机测试（无需开发板 / 无需 HAL）
 
@@ -265,10 +361,13 @@ SerialPID-Tuner/
 │       ├── preset_manager.py     # PID 预设 JSON 管理
 │       ├── port_scan.py          # 串口端口三态诊断（超时保护 + 可粘贴诊断文本）
 │       ├── selftest.py           # 启动自检与依赖诊断（八项三态报告）
+│       ├── api/                  # 内嵌 HTTP API（纯标准库，不依赖 Qt）：路由 / 鉴权 / 参数校验
+│       │   └── server.py         # 只绑 127.0.0.1、端口顺延、GET/POST 分发与状态码
 │       ├── sim/                  # 进程内仿真：植物 / 协议会话 / 传输 / 参数 / 预设 / 故障注入
 │       │   ├── presets.py        # 8 个场景预设 + "对应什么真实对象"的一句话说明
 │       │   └── degradation.py    # 下行丢帧 / 坏帧 / 强制断线注入
 │       └── gui/                  # 主窗口 / 曲线 / 参数 / 阶跃 / Z-N / 日志 / 仿真面板
+│           ├── api_bridge.py      # HTTP API 的 Qt 适配：主线程投递下发 + ACK 归账
 │           ├── link_settings.py   # 链路设置：心跳开关 / 间隔 / 判死次数 / 统计清零
 │           ├── link_status.py     # 状态栏链路质量灯
 │           ├── fault_panel.py     # 故障注入折叠区
@@ -290,6 +389,7 @@ SerialPID-Tuner/
 │   ├── sweep_params.py           # 批量扫参：Kp / Ki 网格、振荡临界点、CSV + 汇总 md
 │   ├── replay_frames.py          # 独立 TCP 回放服务（JSONL、倍速 / 循环）
 │   ├── pressure_test.py          # 长稳压测（gui / tcp / reconnect 三模式）
+│   ├── model_tracker.py          # 定时模型辨识 + 漂移记录/图 + LLM 报告（只读）
 │   ├── bringup_check.py          # 真机首联八步自动核对（--loopback / --nvm-*）
 │   ├── walkthrough_35.py         # 三对话框 + 主窗口自动走查（截图 + report.json）
 │   ├── gen_protocol_vectors.py   # 从 PC 协议生成 MCU 黄金向量
@@ -304,6 +404,8 @@ SerialPID-Tuner/
     ├── INDEX.md                  # 文档索引（想了解什么该读哪篇）
     ├── FEATURES.md               # 功能—文档对照清单（已写 / 缺失 / 过时）
     ├── PROTOCOL.md               # 冻结协议基准 v1.0
+    ├── AI_API.md                 # 外部 AI 接入规范（HTTP API 契约 / 安全）
+    ├── MODEL_TRACKING.md         # 定时模型辨识、漂移曲线与 AI 报告
     ├── user_guide.md             # 上位机使用手册（五分钟上手 / 模拟器调参实战 / 界面速查）
     ├── development.md            # 二次开发与分层 / 线程模型
     ├── PC_TOOLS_API.md           # PC 侧函数级接口说明

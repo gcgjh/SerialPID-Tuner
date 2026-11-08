@@ -1,22 +1,23 @@
 # 项目状态（30 秒版）
 
-> 2026-11-08 · 版本 **0.2.2** · 分支 `master` · **不发布、不推 tag、不出包**
+> 2026-11-08 · 版本 **0.2.3** · 分支 `master` · **不发布、不推 tag、不出安装页**
 
 ## 一句话
 
 PC 上位机与内置模拟器可用；**ESP32 是当前唯一跑通的真机路线**，首联第 1–5 步 PASS、闭环稳态误差约
 1/1600；STM32H750 工程保留但**挂起**（USART1 修正版未回烧，WCH-Link 不在位）。
-0.2.2 只做版本收口：提交、CHANGELOG、版本号三处对齐，不做 Release。
+0.2.3 做版本收口：B-09 长稳关案、API 生命周期收口、CHANGELOG / 版本三处对齐，并按用户决策
+**不挂 GitHub Release**；`dist/` 只本地重打 v0.2.3 产物。
 
 ## 关键数字
 
 | 项 | 值 |
 | --- | --- |
-| PC 回归 | **593 passed / 6 skipped / 52 subtests**（100.89 s，`docs/soak/pytest-022.log`） |
-| 版本来源 | `pc/serialpid/__init__.py` = `0.2.2`，三处已对齐（包 / `scripts/version_info.txt` / README） |
-| 开放缺陷 | B 类 **8** 条、P 类 **5** 条；无高危 |
+| PC 回归 | **749 passed / 6 skipped / 52 subtests**（卡54 收口实跑，退出码 0；含卡51 辨识 21 例、卡52 模型跟踪 16 例、卡53 安全套件 74 例） |
+| 版本来源 | `pc/serialpid/__init__.py` = `0.2.3`，三处已对齐（包 / `scripts/version_info.txt` / README） |
+| 开放缺陷 | B 类 **6** 条、P 类 **5** 条；无高危、无中危 |
 | 真机 | ESP32：PONG / PID_ACK / 50.00 ms 遥测 / NVS 跨复位全部实测；H750：仅 SWD 烧录与一次遥测，八步未完整跑通 |
-| 长稳 | 4 h 档已完成（斜率 0.9 MB/h、渲染比 1.07、坏帧 0）；8 h 档 23:34 起跑，约 07:35 结束 |
+| 长稳 | 4 h 档完成（0.9 MB/h、渲染比 1.07、坏帧 0）；8 h 档 2.47 h 后用户决策关机中止，满载后 0.96 MB/h、末 30 min 0.49 MB/h，B-09 三证同向判无罪 |
 
 ## 真机路线
 
@@ -30,24 +31,31 @@ PC 上位机与内置模拟器可用；**ESP32 是当前唯一跑通的真机路
 
 ## 本版明确没做
 
-- **不做 Release / 不推 tag / 不出安装包**：`dist/` 仍是 v0.2.1 产物，0.2.2 以源码为准。
-- **MCU 端测试暂停**：卡 46 量程校验、卡 48 真机收官顺延；B-11 不在本版修。
-- **AI 接入服务未验收**：`docs/AI_API.md` 是冻结的规范；`pc/serialpid/api/` 与
-  `gui/api_bridge.py` 是未提交草稿，未过服务端用例；`tools/ai_tune_demo.py` 只能对桩/自建服务跑，
-  不能当“上位机已可连接”的说明书。
-- **8 h 长稳未收尾**：半截 CSV 不进版本历史；B-09 定罪等它跑完。
+- **不做 GitHub Release / 不推 tag / 不出分发页**：只本地重打 `dist/SerialPID-Tuner-v0.2.3.exe`，
+  `dist/` 被 `.gitignore` 忽略，产物不入库。
+- **8 h 档没有重跑**：按用户决策关机中止，B-09 用 2.47 h 中断样本 + 4 h 档 + 30 min 分代三证同向
+  判无罪；**不得写成“8 h 通过”**。
+- **AI 接入只在模拟器上跑通**：`tools/ai_tune_demo.py` 已对真实 API（8321）跑完
+  「读 → 判 → 写 → 等 ACK → 观察 → 回滚 → 报告」两轮，回滚在工况突变注入下真实生效
+  （`docs/ai_tune/`）；真机整定、`/api/step` 仍恒 `501`。
+- **MCU 端测试暂停**：按用户决策不计入 PC 全量；卡55 固件量程与 `fw_ver` 修复已在 host_test 留档。
 
 ## 下一步（按优先级）
 
-1. 等 8 h 长稳结束，读 `docs/soak/soak-8h-*.md` 给 B-09 定罪（启动期收敛 vs 真泄漏）。
-2. 若继续 H750：插回 WCH-Link，回烧修正版，重跑首联第 1–3 步。
-3. 若继续 AI 通道：给 `pc/serialpid/api/server.py` 与 `gui/api_bridge.py` 补服务端/接线用例，
-   跑通后再把 `docs/AI_API.md` 从“规范”转“可用”。
-4. 修 B-11：在 `pid_app` 的 `PID_SET` 入口加量程校验（两条硬件路线同源）。
+1. 若继续 H750：插回 WCH-Link，回烧修正版，重跑首联第 1–3 步。
+2. 若继续 AI 通道：把 `docs/AI_API.md` 从“模拟器已验证”扩到真机验证记录，并补真机整定。
+3. 修 B-11 的模拟器侧：在 `SimEngine` 的 `PID_SET` 分支补量程校验（固件侧已由卡55 补齐）。
+4. 8 h 档不再续跑；如需新的长稳结论，另起一轮完整 8 h，不以本次中断样本冒充。
+5. 若要"先辨识再整定"：在阶跃面板跑一次 SP 阶跃（`STEP_START`），用
+   `python -m serialpid.ident` 出 FOPDT/SOPDT 模型，再按 IMC / Lambda 算初值；
+   日常闭环数据只会得到 `low_confidence` 或 `not_identifiable`，不要硬用。
+   口径见 `docs/IDENTIFICATION.md`。
 
 ## 证据入口
 
 - 首联与路线：`docs/bringup.md`（§0 盘点 / §8.1 / §9）
+- 辨识：`docs/IDENTIFICATION.md`；真机导出 `docs/ident/`
 - 缺陷：`docs/BUGS.md`；变更：`docs/CHANGELOG.md`
-- 长稳：`docs/SOAK_TEST.md`、`docs/soak/soak-4h-20261107-1934.md`
+- 长稳：`docs/SOAK_TEST.md`、`docs/soak/soak-4h-20261107-1934.md`、
+  `docs/soak/soak-8h-20261107-1934-interrupted.md`
 - 案例：`docs/CASE_STUDY.md`；索引：`docs/INDEX.md`

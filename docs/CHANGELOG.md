@@ -6,6 +6,132 @@
 `README.md` 的当前版本行与 `scripts/version_info.txt` 都由它派生，
 `pc/tests/test_version_consistency.py` 负责在测试里守住这条。
 
+## [0.2.3] - 2026-11-08（版本收口，不发布）
+
+本版把 0.2.2 之后的 AI 通道收口、8 h 长稳中断定论与 API 生命周期修复收进版本历史。
+按用户决策**不挂 GitHub Release、不推 tag**；只本地刷新 `dist/` 产物，代码与文档即版本。
+
+### 收口（B-09 长稳定论，卡54）
+
+- **B-09 关案：未发现缓慢内存泄漏。** 三份证据同向：
+  - 30 min tracemalloc 分代：满载后 1300–1800 s 斜率 **+2.6 MB/h**，Top20 中 **87.6%**
+    是 `TelemetryBuffer(maxlen=20000)` 的容量填充（约 4.52 MB）；
+  - 4 h 档：3.98 h、1711 采样，RSS 105.0 → 114.1 MB，满载后 **0.9 MB/h**，坏帧 0；
+  - 8 h 中断样本：2.47 h、1078 采样，满载后 **0.96 MB/h**，末 30 min **0.49 MB/h**，
+    句柄 316→307、线程 41→35，坏帧 0、`errors=0`；末事件是 `step-stop`，无正常 `end`。
+- 8 h 档按用户决策关机中止，**不是异常**：CSV 完整可解析、无 `.errors.log`；
+  归档为 `docs/soak/soak-8h-20261107-1934.csv`，报告
+  `docs/soak/soak-8h-20261107-1934-interrupted.md` 明确标注“用户决策中止，非异常”。
+- 限制：8 h 档未跑完，本版**不声称“8 h 通过”**；RSS 含分配器 / Qt 缓存，判泄漏以
+  分代对比为准。
+
+### 修复（API 生命周期，卡54 验收卡46–50）
+
+- `pc/serialpid/api/server.py`：`_ApiHTTPServer` 对活动连接记账，`server_close()` 对残留
+  keep-alive 连接主动 `shutdown` + `close`，避免 handler 线程在解释器退出/GC 阶段被强拆
+  （Windows + Qt 下表现为 `Fatal Python error: Aborted`）。
+- `pc/serialpid/gui/api_bridge.py`：`start()` 重启 UI / job 定时器并立即快照参数，
+  `stop()` 停掉两个定时器；API 关闭后不再每 500 ms 读界面、窗口销毁后不留 QTimer 回调。
+- `pc/tests/test_api_bridge.py`：fixture 末尾 `deleteLater()` + `processEvents()`，
+  不等 GC 收 QObject。
+- `GET /api/model` 的 `limit` 改为严格校验：`0` / 负数 / 非整数 / 超过 100 一律 `400`
+  （`/api/telemetry` 等仍按既有口径超限静默夹取，行为不变）。
+
+### 卡55 增量（并入 0.2.3）
+
+以下为卡55 的固件量程与 `fw_ver` 口径修复，随 0.2.3 一并收口；本版不单独为它发版。
+
+### 修复（固件参数防线，卡55）
+
+- `mcu/Src/pid_app.c` 的 `PID_SET` 不再只查 NaN/Inf：新增绝对量程校验
+  `PID_GAIN_ABS_MAX=10000`（Kp/Ki/Kd）、`PID_SP_ABS_MAX=100000`（SP），越界或非有限时
+  回 `PID_ACK(result=1)`，**四个参数一个都不生效**，回显板内旧值。边界值接受，负增益放行。
+- `SP_SET` 同一量程：越界回 `ERROR(0x01 PID_ERR_PARAM)`，旧 SP 继续运行。
+- 上电恢复的 Flash/NVS 快照同样复核量程；历史越界快照按无效处理，回落默认值。
+- `mcu/Inc/pid_app.h` 新增上述两个宏，注释写明取值依据（PC 默认范围放大两个数量级）。
+- **固件核心已变更（ESP32 与 H750 共用 `pid_app.c`）：建议重烧固件**；本次不依赖真机验证，
+  host_test 已覆盖。
+- `mcu/test/app_host_test.c` 新增量程用例：Kp/Ki/Kd/SP 越界各一、边界值接受、多参越界全不生效、
+  `SP_SET` 越界回 ERROR、越界 NVM 快照丢弃。
+
+### 修复（fw_ver 口径统一，B-08，卡55）
+
+- `pc/serialpid/sim/engine.py` 默认 `fw_version` 由 `0x10` 改为 `0x02`，与固件
+  `mcu/Inc/pid_app.h` 的 `PID_FW_VERSION=2u` 对齐。
+- `pc/tests/test_comm_loopback.py` 的构造与断言同步改 `0x02`；新增守护用例
+  `pc/tests/test_fake_mcu_thin.py::test_sim_default_pong_matches_firmware_version`。
+- `docs/PROTOCOL.md` §4.3 补 `PID_SET` / `SP_SET` 量程规则与拒绝语义；`docs/BUGS.md` B-08 关闭。
+- `docs/bringup.md` 离线自测记录回填：模拟器第 2 步版本对照已对齐；第 3 步仍是模拟器缺口（B-11），
+  不要读成固件问题。
+
+### 新增（卡51 · 系统辨识：从遥测反推对象模型）
+
+> **本版状态：库 + CLI + 用例全部落盘，仿真自验证五组全过，真机数据给出明确结论。**
+> 纯 numpy、不依赖 Qt、不引 scipy；没有 GUI 入口，按任务卡只交付算法包与命令行。
+
+- 新包 `pc/serialpid/ident/`（六个源文件）：FOPDT / SOPDT 模型族与离散仿真；
+  CSV / 数组两种数据入口（表头别名、`t_ms` 自动换算、非均匀采样 >25% 才重采样）；
+  阶跃段自动截取（SP / OUT 两候选取幅度大者，基线取阶跃前、稳态取末 10% 中位数）；
+  辨识主流程（对数网格 + 坐标下降 + 二维细扫，增益与基线联合最小二乘，
+  AIC 选型）；三态结论（`ok` / `low_confidence` / `not_identifiable`）；
+  导出 `-ident.json` / `-ident.md` / `-residuals.csv`（`t_s,pv,model,resid`）。
+- `python -m serialpid.ident <csv>`：`--model`、`--smooth`、`--min-step`、
+  `--step-signal`、`--max-delay-steps`、`--no-closed-loop`、`--out`；
+  退出码 `0` 可用/低置信、`2` 不可辨识、`3` 数据或配置错误。
+- 自验证五组（真值取自 `serialpid.sim.plant`）：无噪声三组 τ_eff 偏差 ≤1.3%
+  （要求 <2%），带噪声/粗糙量化 ≤2.3%（要求 <10%），五组增益偏差 ≤0.2%，
+  R² ≥ 0.9987；大延迟组延迟误差 0.1 s。
+- 真机 `Ki015_19.6min_20000frames.csv`（卡51 的 456.csv）：SP 恒 32、闭环无阶跃，
+  PV 仅动 0.6 度而 OUT 爬 8 个单位，K 与 ambient 数学上不可分 →
+  明确返回 `not_identifiable`（R²=0.162），**不给伪参数**；同对象 878 s 段
+  （PV 跟随 1.2 度）给实验性 `K=0.193`、`τ1=142 s`、`D≈45 s`、`τ_eff=186 s`、
+  R²=0.925，状态强制 `low_confidence`（闭环）。
+- `docs/IDENTIFICATION.md`：模型定义、算法、三态阈值、五组考卷、真机对照、
+  已知限制（闭环偏差 / τ 与 D 相关 / 两级 τ 可互换 / 噪声低估 τ / K-ambient 不可分 /
+  饱和段不可辨）与验收对照表。
+- `pc/tests/test_ident.py`（21 项）：五组真值边界、SOPDT 升档与强制两档、
+  平滑窗口生效、阶跃段边界、四类不可辨识、闭环降级、残差/JSON/CSV 导出、
+  配置校验、CSV 别名与缺列、**包内源码不含 scipy import**、真机两份数据（文件缺失则 skip）。
+
+### 新增（卡52 · 定时模型辨识与漂移跟踪）
+
+- `tools/model_tracker.py`：定时截取遥测 → 调卡51 辨识引擎 → 记录模型参数随时间的
+  变化 → 生成漂移图与人话报告；支持 `--once` / `--loop`，配置见
+  `docs/model_tracker.example.json`。
+- **只读边界写死在结构里**：对 API 只发 `GET`（`/api/status`、`/api/telemetry`），
+  没有任何 POST / 下发参数路径；辨识数值全部来自卡51 引擎，本工具不重算、不二次加工。
+- 文档 `docs/MODEL_TRACKING.md`：模型漂移曲线、重整定判据、LLM 只负责把数值转成
+  人话且输出标“AI 生成，仅供参考”；LLM 不可用时降级为纯数值报告。
+- `pc/tests/test_model_tracker.py`（16 项）钉住只读边界、字段映射、降级路径与配置校验。
+
+### 清理核验
+
+- F-04（`app_send_type` 死函数）在当前 `mcu/Src/*.c`、`mcu/Inc/*.h` 中已不存在，18 个 static
+  函数均有引用；本卡无删除动作，只复核 `-Wall -Wextra` 零告警。
+
+### Known Issues（0.2.3）
+
+- **B-11（低，开放）**：离线模拟器不校验 `PID_SET` 量程，`Kp=1e9` 会被接受并回 ACK；
+  固件侧量程已由卡55 补齐，模拟器夹具仍未补，首联脚本干跑第 3 步仍会 FAIL。
+- **8 h 档未跑完**：本版只用 2.47 h 中断样本 + 4 h 档 + 30 min tracemalloc 分代三证同向
+  判 B-09 无罪，**不声称“8 h 通过”**；8 h 档按用户决策关机中止，报告已标注“非异常”。
+- **AI 真机整定未做**：`/api/step` 仍恒 `501`；`docs/AI_API.md` 的结论来自内置模拟器 +
+  真实 API（8321）两轮演示，不能直接搬到真机。
+- **H750 挂起**：USART1 修正版未回烧，WCH-Link 不在位；P-05 仍标挂起，不写成已验证。
+- **macOS zip 中文文件名**（发布工程遗留）：v0.2.1 的 macOS 包未带 UTF-8 文件名标志，
+  解压可能乱码；本版不发布，无新包。
+- **pyqtgraph 0.14.0 `LabelItem._sizeHint`**：全量测试 stderr 会反复出现
+  `AttributeError: 'LabelItem' object has no attribute '_sizeHint'`（`LabelItem.py:132`），
+  不影响用例结果；已记录，升级/降级排下一批，不在本卡改第三方包。
+- **本版不挂 Release**：只本地重打 `dist/` 的 v0.2.3 产物；GitHub Release / tag / 分发页均不做。
+
+### 测试（0.2.3）
+
+- 全量 PC 回归见 `docs/TEST_REPORT.md`；本版收口实跑 **749 passed / 6 skipped / 52 subtests**，
+  退出码 0。卡53 的 HTTP API 安全套件 74 例、卡51 的辨识 21 例、卡52 的模型跟踪 16 例
+  随全量常驻；卡46/47 的并发残留已由 API 生命周期修复收口，不再需要 `--deselect`。
+- MCU 主机测试按用户决策暂停，未计入；卡55 的固件量程用例已在 `mcu/test/after-host.log` 留档。
+
 ## [0.2.2] - 2026-11-08（版本收口，不发布）
 
 本版把 0.2.1 之后的真机路线、长稳压测与 AI 接入规范收进版本历史。按用户决策
@@ -57,26 +183,32 @@
 - 新增 `pc/tests/test_soak_tool.py`：CSV 表头与格式、斜率拟合、四类判定、短跑与预热窗口、
   异常计数、报告字段、时长解析优先级、非 Windows 的睡眠空操作。
 
-### 新增（卡47 · AI 自动调参演示与接入规范，进行中）
+### 新增（卡47 · AI 自动调参演示与接入规范）
 
-> **本版状态：未完成。** 只交付外部接入规范、演示脚本与契约用例；HTTP 服务
-> `pc/serialpid/api/` 与 GUI 接线 `serialpid/gui/api_bridge.py` 是**未提交的本地草稿**，
-> 未经服务端用例验收，本版不纳入。演示脚本目前只能对 `--base-url` 指向的桩/自建服务跑通。
-> 因此本节不计入 v0.2.2 的“已交付功能”，等 API 服务落地后再转正。
+> **本版状态：已落盘并在内置模拟器上跑通真实闭环。** 端点契约以
+> `pc/serialpid/api/server.py` 实现为准（本文档按实现逐字段复核）；演示脚本已对
+> 真实 API 跑通「读 → 判 → 写 → 等 ACK → 观察 → 回滚 → 报告」，产物在 `docs/ai_tune/`。
+> 真机参数整定仍需人工确认。
 
-
-- `tools/ai_tune_demo.py`：外部 AI 调参的最小可信样本。约两百行、只依赖标准库 + requests，
+- `tools/ai_tune_demo.py`：外部 AI 调参的最小可信样本。约三百行、只依赖标准库 + requests，
   跑通「读 `/api/telemetry` → 算指标 → 按规则决策 → `POST /api/pid` 拿 ACK → 观察期复算 →
   变差自动回滚 → Markdown 报告」的全闭环。决策只动 Ki 且保守（同号偏差加一档、振荡降一档），
   安全约束在代码里真实生效：单次 ±50%、30 s 冷却（状态落盘跨进程有效）、恶化 10% 回滚、
   恶化 3× 触发紧急停止恢复 SP、观察期 <10 s 或 <10 个采样不下结论；`504` 改成查询
-  `/api/status` 而不是重发。
-- `docs/AI_API.md`：外部接入规范——七个端点与错误码语义（200/400/401/404/409/504）、
-  curl 与 Python 两套示例、自动调参安全规范五条、遥测数据契约（`err = sp − pv`、
-  `t_ms` 32 位回绕）、已知限制（模拟器结果不能搬真机、只绑回环）。
-- `pc/tests/test_ai_tune_demo.py`（10 项）：指标与过零、决策升/降 Ki、幅度与冷却拒绝、
-  桩服务上的闭环改善、**变差真回滚**、**恶化超限真恢复 SP**、未连接 409 路径、token 401 路径、
-  短观察期拒绝。
+  `/api/status` 而不是重发。**结论分四档**，前后差异落在 ±10% 噪声带时报"变化未超出阈值"，
+  不冒充"改善"（这是真机实跑踩出来的：`|err|` 12.90 → 12.94 被判成了改善）。
+- `docs/AI_API.md`：外部接入规范——七个端点与**真实响应形状**（`/api/telemetry` 是
+  `{ok,limit,count,samples}` 而不是裸数组）、错误码机器码表（`invalid_param` /
+  `not_connected` / `ack_timeout` / `internal` 等）、curl 与 Python 两套示例、
+  自动调参安全规范五条、遥测数据契约（`err = sp − pv`、`t_ms` 32 位回绕）、
+  已知限制（模拟器积分上限 50 导致小步长测不出改善、只绑回环、`/api/step` 恒 501）。
+- `pc/tests/test_ai_tune_demo.py`（12 项）：指标与过零、决策升/降 Ki、幅度与冷却拒绝、
+  桩服务上的闭环改善、**噪声带不冒充改善**、**变差真回滚**、**恶化超限真恢复 SP**、
+  未连接 409 路径、token 401 路径、短观察期拒绝、`--dry-run` 零写入。
+- 2026-11-08 实跑记录（内置模拟器，端口 8321）：
+  `docs/ai_tune/tune-20261108-011004.md`（Ki 0.025→0.03125，前后差异 <1%，判噪声带）；
+  `docs/ai_tune/tune-20261108-011424.md`（观察期内注入工况突变 `ambient`，
+  `|err|` 12.48 → 15.05（+20.5%），**自动回滚写入真实生效**，`/api/status` 复核回参数）。
 
 ### 文档（卡44 · BUGS 清账复核）
 
@@ -95,7 +227,8 @@
 - 4 h 档（19:34–23:34，1711 个采样点）：RSS 105.0 → 114.1 MB，斜率 0.9 MB/h；单帧渲染后半/前半
   1.07，未爬升；收帧 74,261、坏帧 0、脚本异常 0；句柄 315→303、线程 38→34 的漂移发生在启动期，
   按 `docs/SOAK_TEST.md` §3.4 归因为 Qt 线程池/缓冲填充，不是持续泄漏。
-- 8 h 档 23:34 接续，至本版收口时仍在运行；最终结论以 `docs/soak/soak-8h-*.md` 为准，本版不预判。
+- 8 h 档 23:34 接续，2026-11-08 02:05 因用户决策关机中止（2.47 h 有效样本）；B-09 已在
+  0.2.3 关案，三份证据与限制见 `docs/soak/soak-8h-20261107-1934-interrupted.md`，本版收口时不预判。
 - 基线（10 min / 3 min）、70 s 冒烟与分代对比、4 h 报告全部落在 `docs/soak/`，口径与限制见
   `docs/SOAK_TEST.md`。
 
@@ -115,18 +248,23 @@
 
 - **B-11（低，开放）**：离线模拟器不校验 `PID_SET` 量程，`Kp=1e9` 会被接受并回 ACK；
   固件核心只拒 NaN/Inf。两条硬件路线同源，修复不属本版范围。
-- **B-09（低，待收尾）**：4 h 漂移已归因为启动期收敛，8 h 档仍在跑，最终定罪未出。
+- **B-09（低，0.2.3 已关案）**：4 h 档归因为启动期收敛；8 h 档因用户决策关机中止，
+  2.47 h 有效样本满载后 0.96 MB/h、末 30 min 0.49 MB/h，三份证据同向判无罪；
+  8 h 未跑完，本版不声称“8 h 通过”。
 - **macOS zip 中文文件名**（发布工程遗留）：v0.2.1 的 macOS 包未带 UTF-8 文件名标志，
   解压可能乱码；本版不发布，无新包。
-- **AI 接入服务未验收**：规范与演示脚本已入库；`pc/serialpid/api/` 与 `gui/api_bridge.py`
-  是未提交草稿，未过服务端用例，不能按 `docs/AI_API.md` 直接连上位机。
+- **AI 接入只在模拟器上验证过**：端点与演示脚本已按 `api/server.py` 实现复核，并在内置
+  模拟器 + 真实 API（8321）跑通一轮（含工况突变下的真回滚，见 `docs/ai_tune/`）；
+  真机整定未做，`/api/step` 仍恒 `501`，模拟器结论不能搬真机。
 - **H750 挂起**：USART1 修正版未回烧，WCH-Link 不在位；恢复前 P-05 仍标挂起，不写成已验证。
 - **本版未出包**：按用户决策不做 Release，`dist/` 仍是 v0.2.1 产物；0.2.2 以源码为准。
 
 ### 测试（0.2.2）
 
 - 全量 PC 回归见 `docs/TEST_REPORT.md`；本版收口时实跑 **593 passed / 6 skipped / 52 subtests**，
-  MCU 主机测试按用户决策暂停，未计入。
+  MCU 主机测试按用户决策暂停，未计入。卡46/47 落地后本机复跑
+  **632 passed / 6 skipped / 1 deselected / 52 subtests**（`--deselect` 剔除的是卡46
+  一条跨用例状态残留的偶发并发用例，单跑可通过，详见 TEST_REPORT 第 11 节）。
 
 ## [0.2.1] - 2026-11-07（本版收录卡32/33/35 收口）
 

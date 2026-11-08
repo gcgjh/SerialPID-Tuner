@@ -218,3 +218,41 @@ cd pc; python -m pytest tests -q
 - 说明：本轮按用户决策**暂停 MCU 端测试**，H750 回烧与 ESP32 实物复测不计入本报告；
   MCU 侧的编译证据见 `mcu/h7_board/build` 与 `docs/bringup.md` §9。
 
+## 11. 卡47 落地回归（AI 调参演示 + 接入规范）
+
+- `python -m pytest tests/test_ai_tune_demo.py -q`（`QT_QPA_PLATFORM=offscreen`）：
+  **12 passed in 42.97s**。含桩服务上的闭环改善、**噪声带不冒充改善**、
+  **变差真回滚**（断言回滚写入的是调参前那组参数）、**恶化超限真恢复 SP**、
+  未连接 `409` 路径、`token 401` 路径、短观察期拒绝、`--dry-run` 零写入。
+- 全量（2026-11-08 卡54 收口，与卡51–55 同树）：**749 passed, 6 skipped, 52 subtests passed**，
+  退出码 0（卡51 独立复跑记录见 §12）。卡53 的 HTTP API 安全套件 74 例、卡51 的辨识 21 例
+  随全量常驻；**不再使用 `--deselect`**。
+- **卡46 并发用例已收口（卡54）**：`tests/test_api_bridge.py::test_concurrent_writes_do_not_break_server`
+  随全量跑到它时曾进程 `Fatal Python error: Aborted`（HTTP handler 线程阻塞在
+  `socketserver.process_request_thread` 的 `readinto`）。修法：`api/server.py` 对活动连接记账并在
+  `server_close()` 主动 `shutdown` + `close`；`api_bridge.stop()` 停掉 UI/job 定时器；
+  `test_api_bridge.py` fixture 末尾 `deleteLater()` + `processEvents()`。修后全量通过，单跑与
+  全量均不再复现。以上是历史记录，保留以便复查。
+- 真机路径闭环（内置模拟器 + 真实 API 8321）见 `docs/ai_tune/tune-20261108-011004.md`（噪声带）
+  与 `tune-20261108-011424.md`（工况突变注入 → `|err|` 12.48 → 15.05，自动回滚真实生效，
+  `/api/status` 复核参数已回滚）。
+
+
+## 12. 卡51 系统辨识（本轮新增）
+
+- `python -m pytest tests/test_ident.py -q`（`QT_QPA_PLATFORM=offscreen`）：
+  **21 passed in 4.07s**。覆盖五组仿真真值（τ_eff 偏差：无噪声 ≤1.3% /
+  带噪声 ≤2.3%，增益 ≤0.2%，R² ≥0.9987）、SOPDT 升档与强制两档、
+  平滑窗口生效、SP 阶跃段边界、四类不可辨识（数据不足 / Δu≈0 / Δy<3σ / R²<0.45）、
+  闭环降级、残差与 JSON/CSV 导出、配置校验、CSV 别名与缺列、
+  **包内源码无 scipy import**、真机两份数据（文件缺失则 skip）。
+- 真机结论：`Ki015_19.6min_20000frames.csv`（卡51 的 456.csv）为闭环无阶跃、
+  PV 只动 0.6 度，明确返回 `not_identifiable`（R²=0.162，不给参数）；
+  同对象 878 s 段给实验性 `K=0.193 / τ1=142 s / D≈45 s / τ_eff=186 s / R²=0.925`，
+  状态 `low_confidence`。导出在 `docs/ident/`，口径见 `docs/IDENTIFICATION.md`。
+- 全量（2026-11-08，与卡52–55 同树，**未使用 `--deselect`**）：
+  **749 passed, 6 skipped, 52 subtests passed in 144.80s**，退出码 0，
+  日志 `docs/soak/full-ident3.log`。
+- 过程中有一次全量在 38% 处 `Fatal Python error: Aborted`（栈停在
+  `sim/engine.py` 的 SimEngine 线程，与卡51 的纯 numpy 用例无关）；同树重跑即
+  749 全绿，按偶发记录，不计入卡51 回归。
