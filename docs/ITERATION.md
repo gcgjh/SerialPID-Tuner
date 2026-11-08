@@ -24,6 +24,16 @@
 - [x] 链路质量统计：丢帧率 / RTT 抖动 / 心跳欠账（card28，`link_stats.py` + 状态栏质量灯）
 - [ ] 错误日志落盘；独立应答超时看门狗（心跳已覆盖链路死活，命令级 ACK 超时仍缺，见 BUGS B-07）
 
+## v0.2.3 通道与收口（2026-11-08）
+
+- [x] 卡47 AI 自动调参演示与外部接入规范：`tools/ai_tune_demo.py` + `docs/AI_API.md`，
+      回滚在工况突变下真实触发
+- [x] 卡51 系统辨识：FOPDT / SOPDT，库 + CLI + 21 例用例 + `docs/IDENTIFICATION.md`
+- [x] 卡52 定时模型辨识与漂移跟踪：`tools/model_tracker.py`，只读边界
+- [x] 卡53 HTTP API 安全验收：74 例常驻，B-15–B-18 修复，B-19 记录
+- [x] 卡54 v0.2.3 收口：B-09 关案、API 生命周期修复、不发布
+- [x] 卡55 固件量程与 `fw_ver` 口径：host_test 覆盖，真机待重烧
+
 ## v0.3 发布版
 
 - [x] MCU 实物联调（ESP32）：烧录、PING/PONG、遥测、参数下发、NVS 均已实测；闭环 1/1600。

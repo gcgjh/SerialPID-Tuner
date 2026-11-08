@@ -245,6 +245,27 @@ pytest tests -q
   python tests\test_gui_smoke.py
   ```
 
+### 5.1 已知环境差异：Python 3.13.3 的深层嵌套 JSON
+
+- **现象**：全量跑到 `tests/test_api_security.py::test_deeply_nested_body_is_400_not_500`
+  时进程 `Fatal Python error: Aborted`（审查方环境连续三次复现，faulthandler 栈停在
+  `api/server.py` 的 socket write）；同一套件在执行方环境可跑出 750 passed。
+- **根因**：Python 3.13.3 的 json C 解析器（`_json`）对超深嵌套不抛 `RecursionError`，
+  直接 C 层 abort。这是卡56 的 DoS 根因，不是用例或业务代码的偶发。
+- **当前状态**：卡56 修复中。工作树已加 `safe_json_loads` 深度预检（64 层上限，字符串
+  字面量内的括号不计深度），尚未作为卡56 验收提交；本版不声称该环境差异已消除。
+- **临时跑法**（修复提交前，或跑未含预检的旧构建）：
+
+  ```powershell
+  cd pc
+  $env:QT_QPA_PLATFORM = "offscreen"
+  python -m pytest tests -q --deselect tests/test_api_security.py::test_deeply_nested_body_is_400_not_500
+  ```
+
+  也可以升级到 Python 3.13.4+（C 层行为已修正）；这是环境建议，不是修复方案——
+  代码层防御必须独立成立。
+- **删除条件**：卡56 连续三次全量验收并提交后，删除本节与 CHANGELOG 的对应 Known Issue。
+
 ## 6. 打包内部结构
 
 - **入口**：`pc/main.py` 是薄启动器，把 `pc/` 加入 `sys.path` 后转发到

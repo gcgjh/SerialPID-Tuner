@@ -136,6 +136,10 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-08 | 卡45 ESP32 移植与真机首联 | ✅（MCU 测试暂停） | `mcu/esp32/` 9 文件入库；首联 1–5 PASS（PONG / ACK / 50 ms / NVS）；3b 记 `Kp=1e9` 缺口；闭环 16+ 分钟 1/1600 |
 | 2026-11-08 | 卡50 版本收口 v0.2.2 | ✅ | 版本三处对齐；CHANGELOG 补 ESP32/H750/长稳/AI 进行中/Known Issues；新增 `PROJECT_STATUS.md`；全量 593 passed / 6 skipped；不发布、不推 tag、不出包 |
 | 2026-11-08 | 卡51 系统辨识（FOPDT / SOPDT） | ✅ | 新包 `pc/serialpid/ident/`（纯 numpy、不引 scipy）；`python -m serialpid.ident` 导出 JSON/MD/残差 CSV；五组仿真真值 τ_eff 偏差 ≤2.3%（无噪声 ≤1.3%）、增益 ≤0.25%；真机 456 闭环无阶跃 → `not_identifiable`，878 s 段 → 实验性 K=0.193 / τ_eff=186 s；`test_ident.py` 21 passed；全量 750 passed / 6 skipped |
+| 2026-11-08 | 卡52 定时模型辨识与漂移跟踪 | ✅ | `tools/model_tracker.py` 定时截遥测 → 调卡51 引擎 → 记录参数漂移并出报告；只读边界（仅 GET `/api/status`、`/api/telemetry`，无下发路径）；`docs/MODEL_TRACKING.md`；`test_model_tracker.py` 17 passed |
+| 2026-11-08 | 卡53 AI 通道安全验收 | ✅ | `pc/tests/test_api_security.py` 74 例（量程注入、畸形/超大 body、token、并发、ACK 超时、绑定、信息泄露）；修 B-15–B-18，B-19 写死语义；`docs/AI_API.md` §9 安全模型与互斥；全量常驻 |
+| 2026-11-08 | 卡54 v0.2.3 收口与长稳结论 | ✅ | B-09 关案（30 min / 4 h / 8 h 中断三证同向，不声称 8 h 通过）；修复 API 生命周期（连接记账 + 定时器 stop）；发布报告 `docs/releases/v0.2.3.md`；版本三处对齐；不发布、不推 tag；全量 750 passed / 6 skipped |
+| 2026-11-08 | 卡55 固件量程与 fw_ver 口径 | ✅（固件待重烧） | `pid_app.c` 的 `PID_SET` / `SP_SET` / NVM 快照统一量程（Kp/Ki/Kd ≤10000、SP ≤100000），越界全不生效；`fw_ver` 0x02 对齐并加守护用例；`docs/PROTOCOL.md` 补拒绝语义，B-08 关闭；host_test 覆盖，真机未重烧 |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`
 > 三模块；打包由 `scripts/build.bat` / `build.sh` 的 PyInstaller 命令行参数完成

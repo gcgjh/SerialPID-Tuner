@@ -102,7 +102,10 @@
 | B-18 | 语义类（已修） | `500` 响应体是 `f"{type(exc).__name__}: {exc}"`：实测把 `FileNotFoundError: C:\Users\shehu\.serialpid\config.json` 原样回给调用方——异常类名 + 绝对路径，正是卡片第 7 面禁止的内容 | 兜底分支把异常文本直接拼进响应体 | 改成固定文案 `INTERNAL_ERROR_BODY`（不含类名 / 文本 / 路径 / 栈），异常仍由 `_LOG.exception` 落日志；响应序列化失败（如运行时混进 NaN）也回落同一段 500，不再无声断连。引证：`server.py::INTERNAL_ERROR_BODY`、`_send_json`；`test_api_security.py::test_500_body_does_not_leak_internals`（同时断言日志里仍有异常）、`test_500_body_is_identical_across_different_failures`、`test_nan_in_runtime_status_is_readable_500` |
 | B-19 | 加固类（记录，未改行为） | ① `http_api.token` 配错（非字符串或 >128 字符）时 `load_config` **置空并只给 warning**，等于静默关掉鉴权；② 服务端无法识别"自动调参运行中"，写端点不会返回 `409`，人机/多客户端互斥全靠使用者自觉；③ 无速率限制、无 per-client 身份与审计日志；④ 支持 `chunked` 传输（明确 400，不挂连接） | 单用户桌面工具的定位：token 是"防手滑"不是身份体系；引入租约/会话会把复杂度抬到多租户服务的量级，且租约误用会造成 API 永久 409 | 不改代码，改为**写死语义 + 用例钉住**：`docs/AI_API.md` §9.3（token 局限，含"启动后核对 `token_required`"的运维动作）、§9.4（并发与互斥：单写锁、人机不串账、后写生效、不做 409 的理由）、§9.1（不做的五项加固项）。引证：`test_api_security.py::test_fifty_concurrent_writes_all_get_definitive_answers`、`test_ui_ack_does_not_settle_api_request`、`test_ui_write_after_api_write_is_the_effective_one`、`test_token_compare_is_constant_time` |
 
+| B-20 | 崩溃类（修复中，卡56） | 全量 pytest 跑到 `test_deeply_nested_body_is_400_not_500` 时进程 **`Fatal Python error: Aborted`**（审查方环境连续三次；faulthandler 栈在 `_send_raw → socket write`，测试线程等响应）；常量级请求（嵌套几千层 `[[[[…]]]]`）即可打死整个上位机 | Python 3.13.3 的 json C 解析器（`_json`）对超深嵌套不抛 `RecursionError`，直接 C 层 abort；64 KiB body 上限拦不住几百字节的 payload | 工作树已加 `safe_json_loads` 深度预检（`JSON_MAX_NESTING=64`，字符串字面量内括号不计深）并补边界用例；待卡56 连续三次全量验收、提交后转为修复完成。引证：`server.py::safe_json_loads`、`_json_exceeds_nesting_limit`；`test_api_security.py::test_deeply_nested_body_is_400_not_500`、`test_nesting_exactly_limit_is_accepted`、`test_nesting_one_over_limit_is_rejected` |
+
 > 卡53 未改产品行为（除 B-15/B-16/B-17/B-18 四处修复）；`/api/step` 仍 501，没有新增写端点。
+> B-20 是卡56 修复中的 DoS，放在本表专项记录，不计入开放 B 类与“已修复”统计。
 
 ## 三、待真机确认（开放，主机侧无法闭环）
 
