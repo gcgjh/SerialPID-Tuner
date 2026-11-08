@@ -70,16 +70,21 @@ def _make_handler(state: _StubState):
 
         def do_GET(self):  # noqa: N802
             if not self._authorized():
-                self._json(401, {"error": "token 无效"})
+                self._json(401, {"ok": False, "error": "unauthorized", "message": "token 无效"})
                 return
             path, _, query = self.path.partition("?")
             if path == "/api/status":
                 self._json(200, {
+                    "ok": True,
                     "connected": state.connected,
-                    "channel": "模拟器",
+                    "channel": {"kind": "sim", "target": "内置模拟器", "baud": None},
                     "params": dict(state.params),
-                    "quality": {"rtt_ms": 9.8, "bad_frames": 0},
+                    "link": {"quality": "good", "quality_reason": "", "rtt_ms": 9.8,
+                             "bad_frames": 0, "lost_frames": 0, "fps": 20.0},
+                    "samples": 200,
+                    "rate_hz": 20.0,
                     "uptime_s": round(time.time() - state.t0, 1),
+                    "api": {"host": "127.0.0.1", "port": 8321, "token_required": bool(state.token)},
                 })
                 return
             if path == "/api/telemetry":
@@ -99,31 +104,34 @@ def _make_handler(state: _StubState):
                         "out": 40.0 + err,
                         "err": err,
                     })
-                self._json(200, rows)
+                self._json(200, {"ok": True, "limit": limit, "count": len(rows), "samples": rows})
                 return
-            self._json(404, {"error": "not found"})
+            self._json(404, {"ok": False, "error": "not_found", "message": "未知端点"})
 
         def do_POST(self):  # noqa: N802
             if not self._authorized():
-                self._json(401, {"error": "token 无效"})
+                self._json(401, {"ok": False, "error": "unauthorized", "message": "token 无效"})
                 return
             if not state.connected:
-                self._json(409, {"error": "未连接"})
+                self._json(409, {"ok": False, "error": "not_connected",
+                                 "message": "未连接：先在界面上连接真机或内置模拟器"})
                 return
             length = int(self.headers.get("Content-Length", "0"))
             try:
                 payload = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
-                self._json(400, {"error": "JSON 解析失败"})
+                self._json(400, {"ok": False, "error": "bad_json", "message": "JSON 解析失败"})
                 return
             if self.path == "/api/pid":
                 for key in ("kp", "ki", "kd", "sp"):
                     if key not in payload:
-                        self._json(400, {"error": f"缺少 {key}"})
+                        self._json(400, {"ok": False, "error": "invalid_param",
+                                         "message": f"缺少 {key}"})
                         return
                     value = payload[key]
                     if not isinstance(value, (int, float)) or not math.isfinite(value):
-                        self._json(400, {"error": f"{key} 不是有限数"})
+                        self._json(400, {"ok": False, "error": "invalid_param",
+                                         "message": f"{key} 不是有限数"})
                         return
                 before = dict(state.params)
                 state.params.update({k: float(payload[k]) for k in ("kp", "ki", "kd", "sp")})
@@ -134,14 +142,16 @@ def _make_handler(state: _StubState):
                     state.offset *= 1.6
                 elif state.mode == "panic":
                     state.offset *= 4.0
-                self._json(200, dict(state.params))
+                self._json(200, {"ok": True, "accepted": True, "result": 0,
+                                 **dict(state.params)})
                 return
             if self.path == "/api/sp":
                 state.params["sp"] = float(payload.get("sp", state.params["sp"]))
                 state.sp_calls.append(state.params["sp"])
-                self._json(200, {"sp": state.params["sp"]})
+                self._json(200, {"ok": True, "accepted": True, "sp": state.params["sp"],
+                                 "confirmed_by": "telemetry"})
                 return
-            self._json(404, {"error": "not found"})
+            self._json(404, {"ok": False, "error": "not_found", "message": "未知端点"})
 
     return Handler
 
@@ -224,6 +234,14 @@ def _run(stub, mode, tmp_path, extra=None):
     return code, state, report
 
 
+def test_dry_run_writes_nothing(stub, tmp_path):
+    """文档承诺 `--dry-run` 只读只判；断言它真的一次都没写。"""
+    code, state, report = _run(stub, "improve", tmp_path, ["--dry-run"])
+    assert code == 0
+    assert state.writes == [], "dry-run 不许下发参数"
+    assert "未下发" in report.read_text(encoding="utf-8")
+
+
 def test_closed_loop_improves_and_keeps_params(stub, tmp_path):
     code, state, report = _run(stub, "improve", tmp_path)
     assert code == 0
@@ -242,6 +260,15 @@ def test_closed_loop_rolls_back_when_worse(stub, tmp_path):
     text = report.read_text(encoding="utf-8")
     assert "已自动回滚" in text
     assert "625" not in text  # 防止把 Ki 写成硬编码的 0.625
+
+
+def test_closed_loop_flat_is_not_reported_as_improvement(stub, tmp_path):
+    """前后差异落在 ±10% 噪声带时，不许写"改善"——这是真机跑出来的坑。"""
+    code, state, report = _run(stub, "flat", tmp_path)
+    assert code == 0
+    assert len(state.writes) == 1
+    text = report.read_text(encoding="utf-8")
+    assert "未超出" in text and "指标改善" not in text
 
 
 def test_closed_loop_panic_restores_safe_sp(stub, tmp_path):

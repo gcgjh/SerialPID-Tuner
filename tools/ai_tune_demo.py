@@ -116,11 +116,16 @@ def _params_of(status: dict[str, Any]) -> dict[str, float]:
 
 
 def _telemetry(base_url: str, token: str, limit: int) -> list[dict[str, float]]:
+    """读遥测。服务端返回 ``{ok, limit, count, samples:[...]}``（卡46 实现），
+    同时兼容裸数组形态，免得契约一变脚本就崩。"""
     code, body = _request(base_url, f"/api/telemetry?limit={limit}", token)
-    if code != 200 or not isinstance(body, list):
+    if code != 200:
         raise ApiError(f"/api/telemetry 返回 {code}：{body}")
+    raw_rows = body.get("samples") if isinstance(body, dict) else body
+    if not isinstance(raw_rows, list):
+        raise ApiError(f"/api/telemetry 响应缺 samples 数组：{body}")
     rows: list[dict[str, float]] = []
-    for row in body:
+    for row in raw_rows:
         if not isinstance(row, dict):
             continue
         try:
@@ -391,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
                       f"过零={int(after['zero_cross'])}")
 
                 worse = after["abs_mean"] > before["abs_mean"] * (1.0 + WORSE_RATIO)
+                better = after["abs_mean"] < before["abs_mean"] * (1.0 - WORSE_RATIO)
                 more_osc = (after["zero_cross"] > before["zero_cross"] * (1.0 + WORSE_ZC_RATIO)
                             and after["zero_cross"] >= 3)
                 panic = after["abs_mean"] > before["abs_mean"] * PANIC_RATIO
@@ -398,8 +404,16 @@ def main(argv: list[str] | None = None) -> int:
                     verdict = "恶化超限：已回滚参数并恢复安全 SP"
                 elif worse or more_osc:
                     verdict = "指标变差：已自动回滚到上一组参数"
-                else:
+                elif better:
                     verdict = "指标改善：保留新参数"
+                else:
+                    # 变化落在 ±10% 噪声带里：不冒充"改善"，参数留着但不下结论
+                    verdict = "变化未超出 ±10% 阈值：留下一轮观察，暂不判定改善"
+                    delta = (after["abs_mean"] - before["abs_mean"]) / max(before["abs_mean"], 1e-9)
+                    reasons.append(
+                        f"前后差异 {delta:+.1%}，不足 ±{WORSE_RATIO:.0%}，属噪声带；"
+                        "该参数已保留，建议再观察一个窗口"
+                    )
 
                 if worse or more_osc or panic:
                     reasons.append(f"判定变差：|err| {before['abs_mean']:.4f} → "
