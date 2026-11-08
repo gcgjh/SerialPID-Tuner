@@ -226,7 +226,7 @@ cd pc; python -m pytest tests -q
   未连接 `409` 路径、`token 401` 路径、短观察期拒绝、`--dry-run` 零写入。
 - 全量（2026-11-08 卡54 收口，与卡51–55 同树）：**750 passed, 6 skipped, 52 subtests passed**，
   退出码 0（日志 `%TEMP%\card54-final-full.log`；卡51 自己的复跑记录见 §12）。
-  卡53 的 HTTP API 安全套件 74 例、卡51 的辨识 21 例、卡52 的模型跟踪 16 例、
+  卡53 的 HTTP API 安全套件 74 例、卡51 的辨识 21 例、卡52 的模型跟踪 17 例、
   卡55 的 fw_ver 守护 1 例随全量常驻；**不再使用 `--deselect`**。
 - **卡46 并发用例已收口（卡54）**：`tests/test_api_bridge.py::test_concurrent_writes_do_not_break_server`
   随全量跑到它时曾进程 `Fatal Python error: Aborted`（HTTP handler 线程阻塞在
