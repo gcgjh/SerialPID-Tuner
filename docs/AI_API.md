@@ -32,6 +32,22 @@
 `/api/sp` 没有独立 ACK（`SP_SET` 帧设备不回 ACK），所以它靠**遥测回显**确认：
 服务端把 `sp` 下发后等新遥测里 `sp` 与目标差 ≤0.01 才回 200；等不到就 `504`。
 
+### 1.1 PONG.status 三态（协议 0x02，B-01）
+
+| 值 | 名称 | 产生条件 |
+| --- | --- | --- |
+| `0` | `IDLE` | ① `pid_app_init` 之后、第一拍 `pid_app_tick()` 之前；② 显式 `pid_app_stop()` 之后（保持空闲，tick 不自动恢复）；③ 软复位回 PONG 的瞬间（下一拍 tick 自动转 RUNNING） |
+| `1` | `RUNNING` | 第一拍 tick 自动进入控制循环；或 IDLE 下收到有效 `PID_SET` / `SP_SET` / `STEP_START` 后恢复 |
+| `2` | `STEPPING` | 阶跃进行中（`step_active`）。`STEP_STOP` 只中止阶跃，控制循环仍在跑，因此回 `RUNNING` 而不是 `IDLE` |
+
+模拟器侧同口径：`SimEngine.stop_control()` 对应固件 `pid_app_stop()`，
+`tick()` 在显式停机后不会自动恢复，有效 `PID_SET` / `SP_SET` / `STEP_START` 才回 `RUNNING`。
+
+`/api/status` **不返回 PONG.status 字段**（当前实现只给 `connected`、`params`、
+`link`、`fw_version` 等）。外部 AI 需要判断三态时，看故障排查页/串口帧日志里的
+PONG，或调用 `/api/telemetry` 观察是否有新遥测：IDLE 期间遥测仍按节拍上报，但
+PID/对象不推进，不能仅凭"有遥测"推断 RUNNING。
+
 ## 2. 错误码与建议动作
 
 响应体统一是 `{"ok": false, "error": "<机器码>", "message": "<中文说明>"}`（部分分支还带
