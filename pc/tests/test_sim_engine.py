@@ -22,10 +22,13 @@ import pytest  # noqa: E402
 from serialpid.comm import CommCore  # noqa: E402
 from serialpid.protocol import (  # noqa: E402
     PacketType,
+    PidErrorCode,
     StepPhase,
     encode,
     pack_pid_set,
     pack_step_start,
+    parse_frame,
+    unpack_error,
     unpack_pid_ack,
     unpack_pong,
     unpack_telemetry,
@@ -136,7 +139,7 @@ def test_command_ack_bytes_match_fake_mcu():
     cases = [
         (PacketType.PING, b""),
         (PacketType.PID_SET, pack_pid_set(3.0, 0.4, 0.05, 26.0)),
-        (PacketType.STEP_START, pack_step_start(2.0, 0)),   # hold 0 = 一直保持
+        (PacketType.STEP_START, pack_step_start(2.0, 60000)),   # 固件要求 hold>0 且 <=60s
         (PacketType.STEP_STOP, b""),
         (PacketType.RESET, b""),
     ]
@@ -150,7 +153,7 @@ def test_command_ack_bytes_match_fake_mcu():
         assert engine_bytes[-4:] == b"\x77\x77\x77\x77"
 
     # 状态语义也对齐：阶跃中 PONG status=2，结束后回 1
-    engine.handle_frame(PacketType.STEP_START, pack_step_start(2.0, 0))
+    engine.handle_frame(PacketType.STEP_START, pack_step_start(2.0, 60000))
     stepping = engine.handle_frame(PacketType.PING, b"")[0]
     assert unpack_pong(stepping[4:-6])[1] == 2
     engine.handle_frame(PacketType.STEP_STOP, b"")
@@ -214,7 +217,7 @@ def test_inprocess_channel_through_comm_core():
         ack = [p for t, p in frames if t == PacketType.PID_ACK][0]
         assert unpack_pid_ack(ack) == pytest.approx((4.0, 0.6, 0.05, 28.0, 0))
 
-        core.send(PacketType.STEP_START, pack_step_start(3.0, 0))
+        core.send(PacketType.STEP_START, pack_step_start(3.0, 60000))
         assert _wait(
             lambda: any(t == PacketType.STEP_EVENT and p[0] == StepPhase.RUNNING for t, p in frames),
             1.0,
@@ -331,7 +334,7 @@ def test_restart_does_not_leak_previous_session_state():
     engine = SimEngine(transport=transport)
     engine.start()
     _wait(lambda: engine.snapshot()["t_ms"] > 100, 1.0)
-    engine.handle_frame(PacketType.STEP_START, pack_step_start(5.0, 0))
+    engine.handle_frame(PacketType.STEP_START, pack_step_start(5.0, 60000))
     assert engine.snapshot()["sp"] == pytest.approx(30.0)
     assert engine.stop(timeout=1.0)
 
@@ -371,7 +374,11 @@ def test_period_and_plant_update():
 
 def test_bad_payload_does_not_break_engine():
     engine = SimEngine(transport=SimTransport())
-    assert engine.handle_frame(PacketType.PID_SET, b"\x00\x01") == []
+    replies = engine.handle_frame(PacketType.PID_SET, b"\x00\x01")
+    assert len(replies) == 1
+    frame = parse_frame(replies[0])
+    assert frame.type == PacketType.ERROR
+    assert unpack_error(frame.payload) == (PidErrorCode.PAYLOAD, "PID_SET needs 16 bytes")
     assert engine.handle_frame(PacketType.TELEMETRY, b"") == []  # 上行包被忽略
     assert engine.tick(0.05) is not None, "坏载荷后引擎仍需继续出遥测"
 

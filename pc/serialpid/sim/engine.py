@@ -19,17 +19,21 @@
 from __future__ import annotations
 
 import logging
+import math
 import struct
 import threading
 import time
 from typing import Callable, List, Optional, Protocol, Tuple
 
 from ..protocol import (
+    AckResult,
     FrameDecoder,
     PacketType,
+    PidErrorCode,
     PongStatus,
     StepPhase,
     encode,
+    pack_error,
     pack_pid_ack,
     pack_pong,
     pack_step_event,
@@ -57,6 +61,32 @@ MIN_PERIOD_S, MAX_PERIOD_S = 0.01, 1.0
 #: 初始状态（与 tools/fake_mcu.py 保持一致）
 DEFAULT_KP, DEFAULT_KI, DEFAULT_KD = 2.0, 0.5, 0.1
 DEFAULT_SP, DEFAULT_PV = 25.0, 20.0
+
+# ---- 固件量程判据（逐字对齐 mcu/Inc/pid_app.h，改一处必须同步另一边）------- #
+#: Kp/Ki/Kd 绝对值上限
+PID_GAIN_ABS_MAX = 10000.0
+#: SP 绝对值上限
+PID_SP_ABS_MAX = 100000.0
+#: 阶跃幅值绝对值上限
+PID_STEP_MAX_AMP = 1000.0
+#: 单次阶跃保持时间上限（ms）
+PID_STEP_MAX_MS = 60000
+
+#: 固件主动忽略的"下行类型"（不该由 PC 发上来，收到后静默丢弃）
+_DOWNLINK_TYPES = frozenset(
+    {
+        PacketType.PONG,
+        PacketType.PID_ACK,
+        PacketType.TELEMETRY,
+        PacketType.STEP_EVENT,
+        PacketType.ERROR,
+    }
+)
+
+
+def _param_in_range(value: float, abs_max: float) -> bool:
+    """与固件 ``app_param_in_range`` 同义：有限且绝对值不超上限。"""
+    return math.isfinite(value) and abs(value) <= abs_max
 
 
 class Plant(Protocol):
@@ -292,7 +322,12 @@ class SimEngine:
     # ---- 命令分发（与 tools/fake_mcu.py 语义一致）------------------------- #
 
     def handle_frame(self, pkt_type: int, payload: bytes) -> List[bytes]:
-        """处理一条命令，返回并写出应答帧；载荷异常只记日志、不崩。"""
+        """处理一条命令，返回并写出应答帧；载荷异常只记日志、不崩。
+
+        量程 / 长度 / 错误码 / 错误原话全部与 ``mcu/Src/pid_app.c`` 对齐：
+        拒绝走与固件相同的帧（PID_SET 越界回 BAD_PARAM ACK，其余走 ERROR），
+        上层拿到的字节与真机逐字节一致。
+        """
         replies: List[Tuple[int, bytes]] = []
         event: Optional[Tuple[str, dict]] = None
         try:
@@ -300,34 +335,131 @@ class SimEngine:
                 if pkt_type == PacketType.PING:
                     replies.append((PacketType.PONG, pack_pong(self._fw_version, self._status())))
                 elif pkt_type == PacketType.PID_SET:
-                    kp, ki, kd, sp = unpack_pid_set(payload)
-                    self.kp, self.ki, self.kd, self.sp = kp, ki, kd, sp
-                    self._integral = 0.0
-                    self._last_err = sp - self.pv
-                    replies.append((PacketType.PID_ACK, pack_pid_ack(kp, ki, kd, sp, 0)))
-                    event = ("PID_SET", {"kp": kp, "ki": ki, "kd": kd, "sp": sp})
+                    if len(payload) != 16:
+                        replies.append(
+                            (
+                                PacketType.ERROR,
+                                pack_error(PidErrorCode.PAYLOAD, "PID_SET needs 16 bytes"),
+                            )
+                        )
+                    else:
+                        kp, ki, kd, sp = unpack_pid_set(payload)
+                        if not (
+                            _param_in_range(kp, PID_GAIN_ABS_MAX)
+                            and _param_in_range(ki, PID_GAIN_ABS_MAX)
+                            and _param_in_range(kd, PID_GAIN_ABS_MAX)
+                            and _param_in_range(sp, PID_SP_ABS_MAX)
+                        ):
+                            # 与固件一致：回显当前仍生效的旧四值 + result=1，本次不生效
+                            replies.append(
+                                (
+                                    PacketType.PID_ACK,
+                                    pack_pid_ack(
+                                        self.kp, self.ki, self.kd, self.sp,
+                                        AckResult.REJECTED,
+                                    ),
+                                )
+                            )
+                        else:
+                            self.kp, self.ki, self.kd, self.sp = kp, ki, kd, sp
+                            self._integral = 0.0
+                            self._last_err = sp - self.pv
+                            replies.append(
+                                (
+                                    PacketType.PID_ACK,
+                                    pack_pid_ack(kp, ki, kd, sp, AckResult.ACCEPTED),
+                                )
+                            )
+                            event = ("PID_SET", {"kp": kp, "ki": ki, "kd": kd, "sp": sp})
                 elif pkt_type == PacketType.SP_SET:
-                    self.sp = unpack_sp_set(payload)
-                    event = ("SP_SET", {"sp": self.sp})
+                    if len(payload) != 4:
+                        replies.append(
+                            (
+                                PacketType.ERROR,
+                                pack_error(PidErrorCode.PAYLOAD, "SP_SET needs 4 bytes"),
+                            )
+                        )
+                    else:
+                        sp = unpack_sp_set(payload)
+                        if not _param_in_range(sp, PID_SP_ABS_MAX):
+                            replies.append(
+                                (
+                                    PacketType.ERROR,
+                                    pack_error(
+                                        PidErrorCode.PARAM,
+                                        "SP is NaN/Inf or out of range",
+                                    ),
+                                )
+                            )
+                        else:
+                            self.sp = sp
+                            event = ("SP_SET", {"sp": sp})
                 elif pkt_type == PacketType.STEP_START:
-                    amplitude, hold_ms = unpack_step_start(payload)
-                    self._begin_step(amplitude, hold_ms)
-                    replies.append(
-                        (PacketType.STEP_EVENT, pack_step_event(StepPhase.RUNNING, self._t_ms))
-                    )
-                    event = ("STEP_START", {"amplitude": amplitude, "hold_ms": hold_ms, "sp": self.sp})
+                    if len(payload) != 8:
+                        replies.append(
+                            (
+                                PacketType.ERROR,
+                                pack_error(PidErrorCode.PAYLOAD, "STEP_START needs 8 bytes"),
+                            )
+                        )
+                    else:
+                        amplitude, hold_ms = unpack_step_start(payload)
+                        if (
+                            not math.isfinite(amplitude)
+                            or abs(amplitude) > PID_STEP_MAX_AMP
+                            or hold_ms == 0
+                            or hold_ms > PID_STEP_MAX_MS
+                        ):
+                            replies.append(
+                                (
+                                    PacketType.ERROR,
+                                    pack_error(PidErrorCode.STEP, "STEP param out of range"),
+                                )
+                            )
+                        else:
+                            # 重复下发与固件一致：先以 IDLE 结束上一次，再按新参数重启
+                            if self._step_baseline is not None:
+                                elapsed = self._step_elapsed_ms()
+                                self._revert_step()
+                                replies.append(
+                                    (
+                                        PacketType.STEP_EVENT,
+                                        pack_step_event(StepPhase.IDLE, elapsed),
+                                    )
+                                )
+                            self._begin_step(amplitude, hold_ms)
+                            replies.append(
+                                (
+                                    PacketType.STEP_EVENT,
+                                    pack_step_event(StepPhase.RUNNING, 0),
+                                )
+                            )
+                            event = (
+                                "STEP_START",
+                                {"amplitude": amplitude, "hold_ms": hold_ms, "sp": self.sp},
+                            )
                 elif pkt_type == PacketType.STEP_STOP:
-                    self._revert_step()
-                    replies.append(
-                        (PacketType.STEP_EVENT, pack_step_event(StepPhase.IDLE, self._t_ms))
-                    )
-                    event = ("STEP_STOP", {})
+                    # 与固件一致：没有进行中的阶跃时静默、不回 STEP_EVENT
+                    if self._step_baseline is not None:
+                        elapsed = self._step_elapsed_ms()
+                        self._revert_step()
+                        replies.append(
+                            (
+                                PacketType.STEP_EVENT,
+                                pack_step_event(StepPhase.IDLE, elapsed),
+                            )
+                        )
+                        event = ("STEP_STOP", {})
                 elif pkt_type == PacketType.RESET:
                     self._reset_state()
                     replies.append((PacketType.PONG, pack_pong(self._fw_version, self._status())))
                     event = ("RESET", {})
+                elif pkt_type in _DOWNLINK_TYPES:
+                    logger.debug("忽略下行包类型 0x%02X", pkt_type)
                 else:
-                    logger.debug("忽略未知包类型 0x%02X", pkt_type)
+                    replies.append(
+                        (PacketType.ERROR, pack_error(PidErrorCode.TYPE, "unknown type"))
+                    )
         except (struct.error, ValueError) as exc:
             logger.warning("载荷解析失败 type=0x%02X: %s", pkt_type, exc)
             return []
@@ -353,19 +485,26 @@ class SimEngine:
 
     def _begin_step(self, amplitude: float, hold_ms: int) -> None:
         self._step_baseline = self.sp
+        self._step_started_ms = self._t_ms
         self.sp = self.sp + amplitude
         if hold_ms > 0:
             self._step_deadline = self._clock() + hold_ms / 1000.0
         else:
-            self._step_deadline = None  # 0 表示一直保持，由 STEP_STOP 结束
+            self._step_deadline = None  # 固件拒绝 0；这里仅防御内部直调
+
+    def _step_elapsed_ms(self) -> int:
+        if self._step_baseline is None:
+            return 0
+        return max(0, self._t_ms - self._step_started_ms) & 0xFFFFFFFF
 
     def _maybe_end_step(self) -> None:
         if self._step_baseline is None or self._step_deadline is None:
             return
         if self._clock() >= self._step_deadline:
+            elapsed = self._step_elapsed_ms()
             self._revert_step()
             self.transport.emit(
-                encode(PacketType.STEP_EVENT, pack_step_event(StepPhase.DONE, self._t_ms))
+                encode(PacketType.STEP_EVENT, pack_step_event(StepPhase.DONE, elapsed))
             )
             self._notify("STEP_DONE", {"t_ms": self._t_ms})
 
@@ -374,6 +513,7 @@ class SimEngine:
             self.sp = self._step_baseline
         self._step_baseline = None
         self._step_deadline = None
+        self._step_started_ms = 0
 
     def _status(self) -> int:
         return PongStatus.STEPPING if self._step_baseline is not None else PongStatus.RUNNING
@@ -391,6 +531,7 @@ class SimEngine:
             self._t_ms = 0
             self._step_baseline: Optional[float] = None
             self._step_deadline: Optional[float] = None
+            self._step_started_ms = 0
             self._decoder = FrameDecoder()
         try:
             self._plant.reset()

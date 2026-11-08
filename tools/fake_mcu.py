@@ -27,9 +27,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pc"))
 from serialpid.protocol import (  # noqa: E402
     PacketType,
     encode,
-    expected_payload_len,
     parse_frame,
 )
+
 from serialpid.sim.engine import SimEngine  # noqa: E402
 from serialpid.sim.transport import SimTransport  # noqa: E402
 
@@ -96,11 +96,7 @@ class FakeMcu:
     # ---- 收发 ------------------------------------------------------------ #
 
     def _handle(self, pkt_type: int, payload: bytes) -> None:
-        """处理一条命令（测试可直接调用，不必连 socket）。"""
-        expected = expected_payload_len(pkt_type)
-        if expected is not None and len(payload) != expected:
-            print(f"[WARN] 载荷解析失败：type=0x{pkt_type:02X} 期望 {expected}B，实收 {len(payload)}B")
-            return
+        """处理一条命令（测试可直接调用，不必连 socket）；校验全部交给引擎。"""
         self._engine.handle_frame(pkt_type, payload)
 
     def _send(self, pkt_type: int, payload: bytes) -> None:
