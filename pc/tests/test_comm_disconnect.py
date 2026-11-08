@@ -163,11 +163,13 @@ def test_drop_then_reconnect_keeps_new_connection() -> None:
             f"{describe_threads(leftover)}"
         )
 
-        # 第二轮：重连，旧线程收尾不得关掉新连接
+        # 第二轮：重连，旧线程收尾不得关掉新连接。
+        # 旧线程可能在重连后才走到收尾分支；这里用有界负向观察窗等它"敢关"，
+        # 而不是 sleep 0.2 后即时断言（负载下旧线程可能还没被调度，断言会假绿）。
         assert core.open("tcp", f"127.0.0.1:{srv2.port}")
         assert core.connected
-        time.sleep(0.2)
-        assert core.connected, "新连接被旧线程收尾误关"
+        dropped = poll_until(lambda: not core.connected, timeout_s=0.2)
+        assert not dropped, "新连接被旧线程收尾误关"
     finally:
         core.close()
         srv1.close()

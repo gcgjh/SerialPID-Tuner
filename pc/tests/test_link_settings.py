@@ -197,6 +197,8 @@ def test_no_ping_when_heartbeat_is_off_then_ping_after_enabling():
     """不开心跳不发 PING；运行期打开后下一轮循环就发——不用断开重连。"""
     core, _transport = _open_sim(heartbeat=0.0, idle=5.0)
     try:
+        # async-ok: 负向观察窗——验证"心跳关闭时一帧都不发"，必须留一段时间，
+        # 不是在等某个状态收敛；窗口内真的发了就是缺陷。
         time.sleep(0.3)
         assert core.stats_snapshot().tx_frames == 0
 

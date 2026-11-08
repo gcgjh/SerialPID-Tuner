@@ -135,6 +135,8 @@ def test_manual_mode_does_not_run_thread():
         assert engine.is_running()
         assert engine._thread is None, "手动模式不应起线程"
         pv_before = engine.pv
+        # async-ok: 负向观察窗——验证手动模式"没人 step 就不该自己走"，必须留时间，
+        # 不是在等状态收敛。
         time.sleep(0.15)
         assert engine.pv == pv_before, "手动模式在没人 step 时不该自己走"
     finally:

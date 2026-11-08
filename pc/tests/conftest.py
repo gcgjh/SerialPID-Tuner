@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import sys
+import warnings
 
 import pytest
 
@@ -77,6 +78,26 @@ def pytest_collection_modifyitems(config, items) -> None:
     for item in items:
         if "slow" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session) -> None:
+    """收集完成后扫一遍新用例的异步断言写法（卡61）。
+
+    只警告、不改变收集/判定；用 ``# async-ok: <理由>`` 放行合法观察窗。
+    扫描器本身在 ``async_lint.py``，有单测守住它的判据。
+    """
+    try:
+        from async_lint import scan_paths
+
+        findings = scan_paths(item.path for item in session.items)
+    except Exception as exc:  # noqa: BLE001 - 哨兵坏掉不能打断跑测
+        warnings.warn(f"async_lint 扫描失败：{exc}", UserWarning)
+        return
+    for finding in findings:
+        warnings.warn_explicit(
+            finding.message, UserWarning, str(finding.path), finding.line
+        )
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)

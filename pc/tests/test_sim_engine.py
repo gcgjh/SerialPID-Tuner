@@ -353,6 +353,7 @@ def test_idle_cpu_is_negligible():
     engine = SimEngine(transport=SimTransport())
     engine.start()
     cpu0 = time.process_time()
+    # async-ok: 测量窗——统计 0.5 s 内的进程 CPU 时间，不是等某个状态收敛。
     time.sleep(0.5)
     cpu = time.process_time() - cpu0
     engine.stop()

@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from async_wait import describe_threads, poll_until
+
 DEMO_PATH = Path(__file__).resolve().parents[2] / "tools" / "ai_tune_demo.py"
 
 
@@ -42,9 +44,12 @@ class _StubState:
         self.token = token
         self.connected = connected
         self.params = {"kp": 2.0, "ki": 0.4, "kd": 0.05, "sp": 100.0}
+        self.baseline = dict(self.params)   # 回滚目标：第一组（调参前）参数
         self.offset = 2.0          # err = offset + 小噪声，同号偏差 → 判定"积分追不上"
         self.writes: list[dict] = []
         self.sp_calls: list[float] = []
+        self.rollback_done = threading.Event()  # 第二次写回 baseline 时置位
+        self.server_thread: threading.Thread | None = None
         self.t0 = time.time()
 
 
@@ -136,6 +141,10 @@ def _make_handler(state: _StubState):
                 before = dict(state.params)
                 state.params.update({k: float(payload[k]) for k in ("kp", "ki", "kd", "sp")})
                 state.writes.append({"before": before, "after": dict(state.params)})
+                if state.params == state.baseline:
+                    # 第二笔就是回滚：回写第一组参数。用事件而不是"sleep 后看计数"，
+                    # 让用例能等到真正的收敛信号，而不是赌 handler 线程已跑完。
+                    state.rollback_done.set()
                 if state.mode == "improve":
                     state.offset *= 0.4
                 elif state.mode == "worsen":
@@ -163,8 +172,18 @@ def stub():
     def _start(mode: str, token: str = "", connected: bool = True) -> tuple[str, _StubState]:
         state = _StubState(mode=mode, token=token, connected=connected)
         server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        ready = threading.Event()
+
+        def _serve() -> None:
+            ready.set()            # 线程已经真正被调度，再进入 accept 循环
+            server.serve_forever()
+
+        thread = threading.Thread(target=_serve, name=f"stub-{mode}", daemon=True)
         thread.start()
+        state.server_thread = thread
+        # 不能只看 thread.is_alive()：start() 返回时线程可能还没拿到 GIL。
+        # 等它自己报到，避免全量负载下第一个请求撞上"端口在听但没人 accept"。
+        assert ready.wait(3.0), "桩服务线程 3 s 内未启动"
         servers.append((server, state))
         return f"http://127.0.0.1:{server.server_address[1]}", state
 
@@ -254,9 +273,24 @@ def test_closed_loop_improves_and_keeps_params(stub, tmp_path):
 
 def test_closed_loop_rolls_back_when_worse(stub, tmp_path):
     code, state, report = _run(stub, "worsen", tmp_path)
-    assert code == 0
+    assert code == 0, (
+        f"demo 退出码 {code}（期望 0）；writes={state.writes} offset={state.offset}"
+    )
+    # 回滚是异步链路（demo 发第二笔 POST → 桩 handler 写回旧参数）。判据落在
+    # 桩的 rollback_done 事件上，有界轮询 3 s：主线程同步返回也不能假定 handler
+    # 线程已经把状态落完；全量负载下固定窗口 + 即时看计数正是第三例偶发的形态。
+    rolled_back = poll_until(
+        lambda: state.rollback_done.is_set() and len(state.writes) >= 2,
+        timeout_s=3.0,
+    )
+    assert rolled_back, (
+        f"3 s 内未观察到回滚写入（writes={state.writes} params={state.params} "
+        f"offset={state.offset}）\n桩服务线程：\n"
+        + describe_threads([t for t in [state.server_thread] if t is not None])
+    )
     assert len(state.writes) == 2, "变差后必须有一次回滚写入"
     assert state.writes[-1]["after"] == state.writes[0]["before"], "回滚应写回调参前的那组参数"
+    assert state.params == state.baseline, "回滚后桩侧生效值应为调参前那组"
     text = report.read_text(encoding="utf-8")
     assert "已自动回滚" in text
     assert "625" not in text  # 防止把 Ki 写成硬编码的 0.625
