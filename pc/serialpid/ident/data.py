@@ -8,6 +8,7 @@ CSV 表头沿用真机遥测的 ``t_ms,SP,PV,OUT,err``（大小写不敏感，BO
 from __future__ import annotations
 
 import csv
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence
@@ -56,6 +57,12 @@ class Series:
         return float(np.median(d)) if d.size else float("nan")
 
 
+def _finite_round(value: float, digits: int) -> Optional[float]:
+    """四舍五入；NaN / Inf 返回 ``None``，避免 API 的 JSON 序列化直接 500。"""
+    number = float(value)
+    return round(number, digits) if math.isfinite(number) else None
+
+
 @dataclass
 class Segment:
     """一段用于辨识的数据（阶跃段或整段闭环数据）。"""
@@ -81,8 +88,8 @@ class Segment:
             "rows": len(s),
             "duration_s": round(float(s.t_s[-1] - s.t_s[0]), 3) if len(s) else 0.0,
             "t_step_s": None if self.t_step_s is None else round(self.t_step_s, 3),
-            "delta_u": round(self.delta_u, 4),
-            "delta_y": round(self.delta_y, 4),
+            "delta_u": _finite_round(self.delta_u, 4),
+            "delta_y": _finite_round(self.delta_y, 4),
             "closed_loop": self.closed_loop,
             "baseline_end_s": (None if self.baseline_end_s is None
                                else round(self.baseline_end_s, 3)),

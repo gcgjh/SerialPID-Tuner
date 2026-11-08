@@ -47,6 +47,23 @@ class DisconnectedError(RuntimeError):
     """写请求到达时链路未连接（映射 409）。"""
 
 
+def _finite_json(value: Any) -> Any:
+    """把 NaN / Inf 换成 ``None``，其余结构原样返回。
+
+    辨识段里 ``delta_u`` / ``delta_y`` 在"窗口从第一拍就开始变化、没有阶跃前
+    基线"时会是 NaN；服务端用 ``allow_nan=False`` 序列化，NaN 会让整个
+    ``/api/model/identify`` 变成 500。这里只清理**辨识结果**，不改变其他端点
+    "NaN 状态就是 500" 的口径。
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_finite_json(item) for item in value]
+    return value
+
+
 def _same_pid_params(
     requested: Tuple[float, ...], echoed: Tuple[float, float, float, float]
 ) -> bool:
@@ -392,7 +409,7 @@ class ApiBridge(QObject):
             }
         start_ms = int(samples[0].t_ms)
         end_ms = int(samples[-1].t_ms)
-        return {
+        return _finite_json({
             "available": True,
             "source": "session",
             "at": now_iso(),
@@ -422,7 +439,7 @@ class ApiBridge(QObject):
             "notes": list(result.notes),
             "reason": result.reason,
             "engine": {"model": model, "smooth": smooth},
-        }
+        })
 
     @staticmethod
     def _identify_from_drift(summary: Dict[str, Any]) -> Optional[Dict[str, Any]]:

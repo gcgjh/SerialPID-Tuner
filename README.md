@@ -20,6 +20,12 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
 > [`docs/CHANGELOG.md`](docs/CHANGELOG.md)、exe 文件属性都由它派生。
 > 不知道该读哪篇文档时，从 [`docs/INDEX.md`](docs/INDEX.md) 进。
 
+## 三个可验证的亮点
+
+- **[真机稳态 1/1600](docs/CASE_STUDY.md)**：ESP32 闭环连续运行 16+ 分钟无坏帧，稳态误差 ≤0.02 °C（约 1/1600 相对精度）；这是目前唯一真正可用的真机，STM32H750 工程保留但**挂起**。
+- **[在线辨识](docs/IDENTIFICATION.md)，不拿拟合噪声冒充模型**：从遥测/CSV 拟合 FOPDT/SOPDT，报告必带 R² / RMSE / 样本数与置信等级；闭环日常数据最高只给实验性/低置信，真机 SP 阶跃考卷仍未取得，不写成"已解决"。
+- **[本机 AI 通道](docs/AI_API.md)**：默认起在 `127.0.0.1:8321`，外部 AI 可读状态/遥测/帧/辨识报告，并按与界面同一条「下发 → 等 ACK」路径写 PID 与 SP；顶部有 `API :8321` 小字，没有原始帧写入口，工具菜单可一键关闭。
+
 ## 功能
 
 - **稳定通信**：串口（115200 8N1）/ TCP 双传输抽象；粘包、拆包、错帧、坏 CRC、
@@ -58,7 +64,7 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
 - **内嵌 AI 通道**：启动时起一个只绑 `127.0.0.1` 的 HTTP API（默认 8321），外部
   AI / 脚本可在真机运行时读状态 / 遥测 / 帧日志 / CSV，并按与界面**同一条**
   「下发 → 等 ACK」路径写 PID 与 SP；顶部有 `API :端口` 小字，菜单可一键关闭。
-  没有原始帧写入口。详见[内嵌 HTTP API](#内嵌-http-api给外部-ai--脚本)。
+  没有原始帧写入口。详见[内嵌 HTTP API](#内嵌-http-api给外部-ai-脚本)。
 - **定时模型辨识与漂移报告**：`tools/model_tracker.py` 按间隔截取历史遥测，
   调辨识引擎记录对象模型（K / τ1 / τ2 / L）随时间的漂移，生成四面板 SVG/HTML
   曲线与 Markdown 报告；可选接 OpenAI 兼容 LLM 写诊断（无密钥/无网络自动降级
@@ -279,17 +285,23 @@ curl.exe "http://127.0.0.1:8321/api/telemetry?limit=20"
 curl.exe http://127.0.0.1:8321/api/telemetry/csv -o telemetry.csv
 
 # 下发 PID（真机运行中；等设备 ACK，成功时回显四个数）
-curl.exe -X POST http://127.0.0.1:8321/api/pid `
-  -H "Content-Type: application/json" `
-  -d '{"kp":3.2,"ki":0.15,"kd":0.4,"sp":32.0}'
+'{"kp":3.2,"ki":0.15,"kd":0.4,"sp":32.0}' |
+  curl.exe -X POST http://127.0.0.1:8321/api/pid `
+    -H "Content-Type: application/json" --data-binary "@-"
 
 # 只改设定值（靠遥测回显确认）
-curl.exe -X POST http://127.0.0.1:8321/api/sp `
-  -H "Content-Type: application/json" -d '{"sp":26.0}'
+'{"sp":26.0}' |
+  curl.exe -X POST http://127.0.0.1:8321/api/sp `
+    -H "Content-Type: application/json" --data-binary "@-"
 
 # 配了 token 时，每个请求加（GET/POST 都要）
 curl.exe -H "X-Token: 你的token" http://127.0.0.1:8321/api/status
 ```
+
+> PowerShell 里**不要**写 `curl.exe -d '{"kp":…}'`：实测它会把 JSON 的双引号剥掉，
+> 服务端收到 `{kp:…}` 并返回 `400 invalid_param`。POST 体一律走上面的 stdin 管道
+> （`-H "Content-Type: application/json" --data-binary "@-"`）。Git Bash / Linux /
+> macOS 的 `curl -d '…'` 正常，不要照搬到 PowerShell。
 
 ### 限制
 

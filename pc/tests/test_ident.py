@@ -32,6 +32,7 @@ from serialpid.ident import (
     time_to_63,
 )
 from serialpid.ident.report import export_all, markdown, residuals_csv_text
+from serialpid.ident.data import Segment
 from serialpid.sim.plant import Plant, PlantParams
 
 REPO = Path(__file__).resolve().parents[2]
@@ -182,6 +183,21 @@ def test_step_segment_none_when_flat():
     series = series_from_arrays(np.arange(0, 20, 0.05), np.full(400, 30.0),
                                 np.full(400, 32.0), np.full(400, 32.0))
     assert step_segment(series) is None
+
+
+def test_segment_describe_non_finite_delta_is_none():
+    """段从窗口第一拍就开始变、没有阶跃前基线时 Δu/Δy 是 NaN。
+
+    这种段仍可能出现在报告里；``describe()`` 必须把它落成 None，否则
+    ``/api/model/identify`` 的 ``allow_nan=False`` 会把整条响应打成 500。
+    """
+    series = series_from_arrays(np.arange(0, 10, 0.5), np.full(20, 10.0),
+                                np.full(20, 20.0), np.full(20, 25.0))
+    seg = Segment(series=series, source="out_step", delta_u=float("nan"),
+                  delta_y=float("inf"), t_step_s=0.0)
+    data = seg.describe()
+    assert data["delta_u"] is None
+    assert data["delta_y"] is None
 
 
 def test_too_short_is_not_identifiable():

@@ -13,6 +13,154 @@
 > `http_api.token` 非空时，所有 `/api/*` 请求必须带 `X-Token: <token>` 头，否则 `401`。
 > 服务端比较用 `hmac.compare_digest`，长度不同也不会提前返回。
 
+## 0. 10 分钟接入（从零到第一次成功调用）
+
+> 本章命令是 **Windows PowerShell 实测**：`curl.exe` 是独立程序，不是
+> `Invoke-WebRequest` 别名。Git Bash / WSL / Linux / macOS 把 `curl.exe` 换成
+> `curl`，POST 体可以直接用 `-d '...'`；PowerShell 的 POST 体**必须走 stdin 管道**
+> （`--data-binary "@-"`），原因见 §0.3。
+
+### 0.1 起服务、确认端口
+
+1. 启动上位机：打包版双击 exe；源码版在仓库根执行
+   `cd pc` → `..\..\.venv\Scripts\python.exe -m serialpid.main`（虚拟环境在仓库的上一级
+   `串口PID\.venv`；已激活 venv 时直接 `python -m serialpid.main`）。
+2. 连接方式选 **「内置模拟器」**，点「连接」。先不接真机也能把这一章跑完。
+3. 看顶部状态栏：出现 `API :8321` 小字，就说明本机 API 已监听。端口被占用时
+   会自动顺延，**以这行小字为准**；`GET /api/status` 的 `api.port_note` 会写原因。
+   不想要 API 时用 **「工具 → 关闭本地 API」**，端口当场释放，开关状态记进
+   `config.json` 的 `http_api.enabled`。
+
+### 0.2 第一次成功调用：读状态
+
+```powershell
+curl.exe -s http://127.0.0.1:8321/api/status
+```
+
+实测回包（字段有删节；内置模拟器刚连上时 `channel` 三个字段都是 `null`，这是
+正常的，不代表"没通道"）：
+
+```json
+{"ok":true,"connected":true,"channel":{"kind":null,"target":null,"baud":null},
+ "params":{"kp":2.0,"ki":0.5,"kd":0.1,"sp":25.0,"source":"ui","result":null,"age_s":null},
+ "link":{"quality":"ok","quality_reason":"收发正常","rx_frames":365,"bad_frames":0,"fps":20.0},
+ "samples":365,"rate_hz":20.0,"last_sample":{"t_ms":18407,"sp":25.0,"pv":25.002,"out":5.005,"err":-0.002},
+ "last_error":null,"api":{"host":"127.0.0.1","port":8321,"token_required":false,"port_note":""}}
+```
+
+> 上例的计数、`last_sample` 数值随运行时间变，**形状不变**；`pv/out/err` 这里保留三位小数。
+
+三条判读：
+
+- `connected:true` + `link.quality:"ok"`：链路通了；
+- `params.source:"ui"`：这组参数只是界面输入框的值，**还没向设备下发过**；
+- `params.source:"ack"`：这才是最近一次设备 `PID_ACK` 回显的生效值。
+
+### 0.3 读遥测 / 帧 / CSV
+
+```powershell
+# 最近 5 条遥测（t_ms 升序；samples 是数组，不是裸数组）
+curl.exe -s "http://127.0.0.1:8321/api/telemetry?limit=5"
+
+# 帧日志最近 50 条（原始十六进制 + 解析摘要，给"证据"）
+curl.exe -s "http://127.0.0.1:8321/api/frames?limit=50"
+
+# 导出 CSV（与界面「导出 CSV」同一份实现）
+curl.exe -s http://127.0.0.1:8321/api/telemetry/csv -o telemetry.csv
+```
+
+实测 `telemetry?limit=5` 的形状是
+`{"ok":true,"limit":5,"count":5,"samples":[{"t_ms":…,"sp":…,"pv":…,"out":…,"err":…}, …]}`。
+CSV 第一行固定为 `t_ms,SP,PV,OUT,err`，UTF-8 BOM、CRLF、六位小数。
+
+### 0.4 第一次写：下发 PID（等设备 ACK）
+
+```powershell
+'{"kp":2.0,"ki":0.05,"kd":0.1,"sp":60}' |
+  curl.exe -s -X POST http://127.0.0.1:8321/api/pid `
+    -H "Content-Type: application/json" --data-binary "@-"
+```
+
+实测回包：
+
+```json
+{"ok":true,"accepted":true,"kp":2.0,"ki":0.05000000074505806,
+ "kd":0.10000000149011612,"sp":60.0,"result":0}
+```
+
+`accepted:true` 不是"已提交"的乐观答复：服务端确实等到了设备 `PID_ACK`，`kp/ki/kd/sp`
+是**设备回显的 f32 值**（所以 `0.05` 会显示成 `0.05000000074505806`）。
+设备拒绝时是 `400 device_rejected`，链路没连时是 `409`，等不到 ACK 时是 `504`。
+
+> **PowerShell 的 `-d` 陷阱**：`curl.exe ... -d '{"kp":2}'` 会返回
+> `400 invalid_param：请求体不是合法 JSON`——PowerShell 会剥掉 JSON 的双引号，
+> 服务端收到的是 `{kp:2}`。`--data-raw "{\"kp\":2}"` 同样不行。
+> 实测唯一稳定写法就是上面这种 `'<json>' | curl.exe ... --data-binary "@-"`。
+
+### 0.5 只改 SP（靠遥测回显确认）
+
+```powershell
+'{"sp":55}' |
+  curl.exe -s -X POST http://127.0.0.1:8321/api/sp `
+    -H "Content-Type: application/json" --data-binary "@-"
+```
+
+实测回包：
+
+```json
+{"ok":true,"accepted":true,"sp":55.0,"confirmed_by":"telemetry",
+ "message":"遥测已回显 SP=55（SP_SET 无独立 ACK）"}
+```
+
+`SP_SET` 没有独立 ACK，所以它靠**下一条遥测的 `sp` 回显**确认。注意：
+`GET /api/status` 的 `params.sp` 是**最近一次 `PID_ACK`** 的快照，`/api/sp` 成功后
+它可能还是旧值；要看当前设定值，读 `last_sample.sp` 或 `/api/telemetry` 的最后一条。
+
+### 0.6 读模型 / 触发一次辨识
+
+```powershell
+# 只读缓存：最近一次辨识 + 漂移历史；不会替你重算
+curl.exe -s "http://127.0.0.1:8321/api/model?limit=2"
+
+# 触发一次辨识（纯计算，不下发任何参数）
+'{"window_s":120}' |
+  curl.exe -s -X POST http://127.0.0.1:8321/api/model/identify `
+    -H "Content-Type: application/json" --data-binary "@-"
+```
+
+刚连上模拟器、只有几秒数据时，实测回包是 **`200` + `status:"not_identifiable"`**，
+不是错误：
+
+```json
+{"ok":true,"available":true,"source":"session","status":"not_identifiable",
+ "identifiable":false,"params":null,
+ "confidence":{"r2":0.0,"rmse":1.141844,"n":604,"dt_s":0.05,"smooth":5},
+ "segment":{"source":"out_step","rows":604,"duration_s":30.482,"t_step_s":0.0,
+            "delta_u":null,"delta_y":null},
+ "reason":"拟合优度太低（R²=0.000 < 0.45），不硬给参数",
+ "writes_device":false}
+```
+
+这正好是"宁可不说话，不说错话"：`200` 只表示计算完成，`params:null` 表示**没有可用模型**。
+等遥测里出现一次干净的开环 OUT 阶跃，再跑一次，才会看到 `params` 和 `status:"ok"`。
+怎么读这些字段、什么时候别信，见
+[`IDENTIFICATION.md` 的「报告解读指南」](IDENTIFICATION.md#四补1报告解读指南拿到一份报告先看什么)。
+
+### 0.7 看到错误码，先看这一张表
+
+| 你看到 | 实际含义 | 现在做什么 |
+| --- | --- | --- |
+| `401 unauthorized` | `config.json` 配了 `http_api.token`，请求没带或带错 `X-Token` | 读配置拿 token，加 `-H "X-Token: …"`；不要用 `?token=` |
+| `409 not_connected` | 上位机还没连设备（或辨识缓冲一条样本都没有） | 先点「连接」；`/api/status.connected` 应为 `true` |
+| `400 invalid_param` | 字段缺失 / 不是数字 / 超出与界面同源的量程 / PowerShell 吃了 JSON 引号 | 读 `message`；POST 改用 §0.4 的 stdin 写法 |
+| `404 not_found` | 路径写错 | 对照 §1 端点表；`/api/step` 是 `501`，不是 `404` |
+| `405 method_not_allowed` | 方法不对，例如 `GET /api/pid` | 读端点表；写端点只接受 POST |
+| `501 not_implemented` | `/api/step` 是二期功能，当前版本没实现 | 阶跃测试用界面「阶跃测试」面板 |
+| `504 ack_timeout` | **结果未知**：ACK 没在 2 s 内回来，帧可能还在路上 | 查 `GET /api/status`，**不要重发**；重发会下发两次 |
+| `500 internal` | 服务端内部错误，异常只进上位机日志 | 记下时间点，重启 API；持续出现带日志反馈 |
+
+完整错误码与逐条建议动作见 §2。
+
 ## 1. 端点一览
 
 | 方法 | 路径 | 参数 | 成功返回（顶层形状） | 语义 |
@@ -76,6 +224,11 @@ PID/对象不推进，不能仅凭"有遥测"推断 RUNNING。
 
 ## 3. curl 示例（逐条可复制）
 
+> 本节是 **bash / Git Bash / WSL / Linux / macOS** 写法，`curl -d '…'` 在这些环境正常。
+> **Windows PowerShell 不要直接抄**：它会剥掉 JSON 的双引号，实测返回
+> `400 invalid_param`。PowerShell 的等价写法见 §0.2–§0.6（POST 体走
+> `--data-binary "@-"` stdin 管道），或只看 GET 示例。
+
 ```bash
 # 状态（无 token 时不用带 X-Token）
 curl -s http://127.0.0.1:8321/api/status
@@ -129,25 +282,44 @@ curl -s -X POST http://127.0.0.1:8321/api/model/identify \
 | `model` | 字符串 | `auto` | `auto` / `fopdt` / `sopdt`（大小写不敏感） |
 | `smooth` | 整数（拍） | `5` | `[0, 121]`；开口别开到几百拍，会把阶跃前沿抹平 |
 
-成功回包（示例中的参数字面值取自真机 `Ki015_878s.csv` 那一段，`n` / `dt_s` /
-`window` 随你传的窗口而变；字段含义见 `docs/IDENTIFICATION.md` §四）：
+一次**成功计算**的实测回包（内置模拟器刚连上、窗口里只有约 30 s 数据；字段有删节）。
+注意 `200` 只表示"算完了"，`status` 才决定有没有参数：
 
 ```json
 {
   "ok": true,
-  "status": "low_confidence",
-  "identifiable": true,
-  "kind": "FOPDT",
-  "family": "FOPDT",
-  "params": {"gain": 0.193, "tau1_s": 142.0, "tau2_s": null, "delay_s": 45.4},
-  "confidence": {"r2": 0.9254, "rmse": 0.064, "n": 4390, "dt_s": 0.2, "smooth": 5},
-  "residual": {"points": 900, "rmse": 0.064, "max_abs": 0.31},
-  "window": {"source": "telemetry", "requested": {"window_s": 878.0},
-             "rows": 4390, "duration_s": 878.0, "start_ms": 0, "end_ms": 878000},
-  "reason": "闭环数据：参数只能定性参考",
+  "available": true,
+  "source": "session",
+  "status": "not_identifiable",
+  "identifiable": false,
+  "kind": null,
+  "family": null,
+  "params": null,
+  "confidence": {"r2": 0.0, "rmse": 1.141844, "n": 604, "dt_s": 0.05, "smooth": 5},
+  "residual": null,
+  "window": {"source": "telemetry", "requested": {"window_s": 120.0},
+             "rows": 604, "duration_s": 30.482, "start_ms": 0, "end_ms": 30482},
+  "segment": {"source": "out_step", "rows": 604, "duration_s": 30.482,
+              "t_step_s": 0.0, "delta_u": null, "delta_y": null,
+              "closed_loop": false, "baseline_end_s": null,
+              "response_end_s": null, "truncated": false,
+              "transient_index": null, "notes": []},
+  "models_tried": [{"kind": "FOPDT", "gain": 0.0, "tau1_s": 0.1,
+                    "tau2_s": 0.0, "delay_s": 0.0, "tau_eff_s": null,
+                    "r2": 0.0, "rmse": 1.14184, "aic": 166.23, "n": 604},
+                   {"kind": "SOPDT", "gain": 0.0, "tau1_s": 0.05,
+                    "tau2_s": 0.1, "delay_s": 0.0, "tau_eff_s": null,
+                    "r2": 0.0, "rmse": 1.14184, "aic": 168.23, "n": 604}],
+  "notes": ["拟合前做了 5 拍滑动平均"],
+  "reason": "拟合优度太低（R²=0.000 < 0.45），不硬给参数",
+  "engine": {"model": "auto", "smooth": 5},
   "writes_device": false
 }
 ```
+
+`segment.delta_u: null` 不是字段丢了：这段数据从窗口第一拍就开始变化、没有阶跃前
+基线，Δu 无法定义；以前这种段里的 NaN 会让 JSON 序列化把整条响应打成 `500`，
+现在统一落成 `null`（用例 `test_segment_describe_non_finite_delta_is_none` 钉住）。
 
 三条必须读对的语义：
 
@@ -158,6 +330,10 @@ curl -s -X POST http://127.0.0.1:8321/api/model/identify \
    `Ki015_19.6min_20000frames.csv` 就是这个结论：R²=0.162，闭环无阶跃激励。
 3. `writes_device: false` 是回包里的承诺：这个端点不碰串口、不改 SP、不改 PID。
    想改参数仍然只能走 `/api/pid`、`/api/sp`。
+
+字段怎么从"数字"翻成"能不能用 / 怎么接 IMC"，见
+[`IDENTIFICATION.md` §四·补.1「报告解读指南」](IDENTIFICATION.md#四补1报告解读指南拿到一份报告先看什么)；
+面向操作的版本见 [`user_guide.md` §9.3–9.5](user_guide.md#93-让工具认识你的对象辨识报告)。
 
 错误分支：窗口/模型/平滑写错 → `400 invalid_param`；缓冲区里**一段数据都没有**
 → `409 not_connected`（附 `hint`）；区间内查不到样本 → `400 invalid_param`
