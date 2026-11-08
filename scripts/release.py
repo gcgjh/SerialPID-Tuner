@@ -409,7 +409,11 @@ def _bug_stats() -> Dict[str, object]:
 
     open_rows = rows("二、", "B-")
     pending_rows = rows("三、", "P-")
-    fixed_rows = rows("一、", "F-") + rows("一、", "B-")
+    fixed_rows = (
+        rows("一、", "F-")
+        + rows("一、", "B-")
+        + [line for line in rows("二·B", "B-") if "已修" in line]
+    )
     levels: Dict[str, int] = {}
     for row in open_rows:
         cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
