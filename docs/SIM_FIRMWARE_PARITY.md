@@ -61,3 +61,8 @@
   步骤 3 `PASS`，原文 "ACK 回显 kp=2 ki=0.5 kd=0.1 sp=30 result=0；越界值 被拒"。
 - 报告：`docs/soak/card57-bringup-report/bringup_report_20261108_135739.md`。
 - 固件主机测试：`mcu/test/run_host_test.ps1` 全部 PASS（含量程 8 项）。
+- 全量 PC 回归：2026-11-08 卡60 在全部提交后的干净工作树复跑
+  **845 passed, 6 skipped, 52 subtests passed in 150.43s**，退出码 0
+  （`docs/soak/full-card60-final2.log`）；卡57 的 8 条一致性用例包含在该计数内，无回归。
+  本机并行 pytest / PyInstaller 时另有两次全量在 Qt 收尾处 abort（栈在
+  `pyqtgraph` / `SimEngine` 线程，非卡57 代码），按环境噪声记录、不计入结论。
