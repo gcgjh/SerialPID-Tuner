@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-11-08 18:51:08",
+  "created_at": "2026-11-08 18:57:33",
   "source": "tcp://127.0.0.1:19024",
   "sp_sequence": [
     32.0,
@@ -14,28 +14,28 @@
       "event": "sp0",
       "sp": 32.0,
       "ok": true,
-      "t_s": 3.065,
+      "t_s": 3.066,
       "t_ms": null
     },
     {
       "event": "sp1",
       "sp": 40.0,
       "ok": true,
-      "t_s": 5.129,
-      "t_ms": 16790
+      "t_s": 5.128,
+      "t_ms": 16743
     },
     {
       "event": "sp2",
       "sp": 32.0,
       "ok": true,
-      "t_s": 9.205,
-      "t_ms": 20852
+      "t_s": 9.203,
+      "t_ms": 20805
     }
   ],
   "rows": 220,
-  "first_t_ms": 14835,
-  "last_t_ms": 25921,
-  "duration_s": 14.24,
-  "csv": "card72_step_20261108_185042.csv",
+  "first_t_ms": 14791,
+  "last_t_ms": 25867,
+  "duration_s": 14.236,
+  "csv": "card72_step_20261108_185707.csv",
   "note": "卡72 第 2 段；真机 CSV 才可作阶跃辨识正样本，非真机只验证时序"
 }

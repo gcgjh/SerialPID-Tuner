@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-11-08 18:50:42",
+  "created_at": "2026-11-08 18:57:07",
   "mode": "非真机（TCP 离线模拟器，仅验证脚本）",
   "operator": "干跑",
   "original": {},
@@ -10,10 +10,10 @@
     "fw_minor": 2,
     "status": 1,
     "sp": 25.0,
-    "pv": 19.308401107788086,
-    "out": 21.199687957763672,
+    "pv": 19.310144424438477,
+    "out": 21.201894760131836,
     "frames": 60,
-    "t_wall": "2026-11-08 18:52:52"
+    "t_wall": "2026-11-08 18:57:10"
   },
   "segments": {
     "1": {
@@ -43,7 +43,7 @@
         {
           "step": "4 遥测节拍",
           "status": "OBSERVED",
-          "measured": "60 帧 / 3s；固件 t_ms 间隔均值 50.14ms 抖动 1.0ms；PC 侧收帧间隔 50.3ms 抖动 10.4ms",
+          "measured": "60 帧 / 3s；固件 t_ms 间隔均值 50.08ms 抖动 1.0ms；PC 侧收帧间隔 50.3ms 抖动 11.1ms",
           "diff": "非真机链路：协议通路成立，但不能当物理 PASS",
           "evidence": "t_ms 单调（含回绕）=True"
         },
@@ -64,7 +64,7 @@
         {
           "step": "7 闭环阶跃",
           "status": "OBSERVED",
-          "measured": "事件 [1, 2]；SP 30.00 → 峰值 50.00；RUNNING→DONE 5027ms（设定保持 5000ms）；PV 峰值 41.65",
+          "measured": "事件 [1, 2]；SP 30.00 → 峰值 50.00；RUNNING→DONE 5030ms（设定保持 5000ms）；PV 峰值 41.65",
           "diff": "非真机链路：协议通路成立，但不能当物理 PASS",
           "evidence": "STEP_START 下发 aa5508300000a041881300005b2677777777"
         },
@@ -80,8 +80,8 @@
     "2": {
       "status": "OBSERVED",
       "rows": 220,
-      "csv": "docs\\telemetry\\2026-11-08\\dryrun-19024\\card72_step_20261108_185042.csv",
-      "json": "docs\\telemetry\\2026-11-08\\dryrun-19024\\card72_step_20261108_185042.json",
+      "csv": "docs\\telemetry\\2026-11-08\\dryrun-19024\\card72_step_20261108_185707.csv",
+      "json": "docs\\telemetry\\2026-11-08\\dryrun-19024\\card72_step_20261108_185707.json",
       "sp_sequence": [
         32.0,
         40.0,
@@ -95,8 +95,8 @@
           "status": "not_identifiable",
           "kind": null,
           "params": null,
-          "r2": 0.309009,
-          "rmse": 2.221732,
+          "r2": 0.308608,
+          "rmse": 2.222511,
           "n": 222,
           "dt_s": 0.05,
           "smooth": 5,
@@ -117,26 +117,26 @@
           "models_tried": [
             {
               "kind": "FOPDT",
-              "gain": 0.497404,
+              "gain": 0.496895,
               "tau1_s": 1.0719,
               "tau2_s": 0.0,
               "delay_s": 0.15,
               "tau_eff_s": 1.15,
-              "r2": 0.30901,
-              "rmse": 2.22173,
-              "aic": 360.44,
+              "r2": 0.30861,
+              "rmse": 2.22251,
+              "aic": 360.6,
               "n": 222
             },
             {
               "kind": "SOPDT",
-              "gain": 0.505206,
+              "gain": 0.504687,
               "tau1_s": 0.2213,
               "tau2_s": 1.0841,
               "delay_s": 0.0,
               "tau_eff_s": 1.2,
-              "r2": 0.30933,
-              "rmse": 2.22121,
-              "aic": 362.34,
+              "r2": 0.30894,
+              "rmse": 2.22198,
+              "aic": 362.49,
               "n": 222
             }
           ],
@@ -216,15 +216,15 @@
         "samples": 260,
         "sp_min": 25.0,
         "sp_max": 30.0,
-        "pv_before": 18.3576,
-        "pv_after": 20.334,
-        "pv_peak": 28.9239,
+        "pv_before": 18.3575,
+        "pv_after": 20.3339,
+        "pv_peak": 28.9215,
         "overshoot_pct": 0.0,
-        "final": 20.334,
+        "final": 20.3339,
         "delta": 1.9764
       },
       "rows": 260,
-      "csv": "docs\\telemetry\\2026-11-08\\dryrun-19024\\card72_step_20261108_185042.csv"
+      "csv": "docs\\telemetry\\2026-11-08\\dryrun-19024\\card72_step_20261108_185707.csv"
     },
     "4": {
       "status": "OBSERVED",
@@ -252,20 +252,20 @@
       ],
       "step_events": [
         [
-          27780.911,
+          28074.807,
           1
         ]
       ]
     }
   },
   "artifacts": {
-    "frames": "C:\\Users\\shehu\\AppData\\Local\\Temp\\card72_only4\\real_session_frames_20261108_185249.jsonl",
-    "telemetry": "C:\\Users\\shehu\\AppData\\Local\\Temp\\card72_only4\\real_session_telemetry_20261108_185249.csv",
-    "steps": "C:\\Users\\shehu\\AppData\\Local\\Temp\\card72_only4\\real_session_steps_20261108_185249.jsonl",
-    "report": "C:\\Users\\shehu\\AppData\\Local\\Temp\\card72_only4\\real_session_report_20261108_185249.md"
+    "frames": "docs\\telemetry\\2026-11-08\\dryrun-19024\\real_session_frames_20261108_185707.jsonl",
+    "telemetry": "docs\\telemetry\\2026-11-08\\dryrun-19024\\real_session_telemetry_20261108_185707.csv",
+    "steps": "docs\\telemetry\\2026-11-08\\dryrun-19024\\real_session_steps_20261108_185707.jsonl",
+    "report": "docs\\telemetry\\2026-11-08\\dryrun-19024\\real_session_report_20261108_185707.md"
   },
-  "session_file": "docs\\telemetry\\2026-11-08\\dryrun-19024\\real_session_20261108_185042.json",
-  "updated_at": "2026-11-08 18:52:52",
+  "session_file": "docs\\telemetry\\2026-11-08\\dryrun-19024\\real_session_20261108_185707.json",
+  "updated_at": "2026-11-08 18:57:46",
   "restored": {
     "sp": true,
     "pid": false
