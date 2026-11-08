@@ -144,6 +144,11 @@
   字符串字面量内的括号不计深，恰好 64 层放行。安全套件补深层/边界/数组/字符串四组用例。
 - **B-11（卡57）**：`SimEngine` 复刻固件量程（Kp/Ki/Kd 1e4、SP 1e5、阶跃幅值与保持时间），
   越界回旧四值且 `result=1`，与固件 ACK 逐字节一致；首联第 3 步不再因模拟器误判。
+- **仿真线程收口（卡60 收口）**：窗口 `closeEvent` 只停 API 与通信线程，仿真引擎线程会活到
+  进程退出；补 `_stop_sim_engine()`，关闭窗口即停引擎。
+- `docs/PROTOCOL.md` §4.4 补 `STEP_START` 参数合法性对照（长度≠8 → `ERROR(0x70) code=0x02`；
+  幅值/保持时间越界 → `ERROR(0x05)`；`STEP_STOP` 无阶跃静默），并新增
+  `docs/SIM_FIRMWARE_PARITY.md` 逐条审计固件与模拟器的量程 / 长度 / 错误码差异。
 
 ### 清理核验
 
@@ -170,7 +175,7 @@
 
 ### 测试（0.2.3）
 
-- 全量 PC 回归见 `docs/TEST_REPORT.md`；本版收口实跑 **844 passed / 6 skipped / 52 subtests**，
+- 全量 PC 回归见 `docs/TEST_REPORT.md`；本版收口实跑 **845 passed / 6 skipped / 52 subtests**，
   退出码 0。卡53 的 HTTP API 安全套件 74 例、卡56 的深层 JSON 边界、卡57 的固件一致性、卡58 的 API 辨识、\n  卡51 的辨识 21 例、卡52 的模型跟踪 17 例、
   卡55 的 fw_ver 守护 1 例随全量常驻；卡46/47 的并发残留已由 API 生命周期修复收口，
   不再需要 `--deselect`。

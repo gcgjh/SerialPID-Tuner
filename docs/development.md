@@ -249,12 +249,12 @@ pytest tests -q
 
 - **现象**：全量跑到 `tests/test_api_security.py::test_deeply_nested_body_is_400_not_500`
   时进程 `Fatal Python error: Aborted`（审查方环境连续三次复现，faulthandler 栈停在
-  `api/server.py` 的 socket write）；同一套件在执行方环境可跑出 844 passed。
+  `api/server.py` 的 socket write）；同一套件在执行方环境可跑出 845 passed。
 - **根因**：Python 3.13.3 的 json C 解析器（`_json`）对超深嵌套不抛 `RecursionError`，
   直接 C 层 abort。这是卡56 的 DoS 根因，不是用例或业务代码的偶发。
 - **当前状态**：**已修复（卡56，提交 `2e15da4`）**。`safe_json_loads` 在进解析器前逐字节
   扫嵌套深度（64 层上限，字符串字面量内的括号不计深），超限回
-  `400 json_nesting_too_deep`；卡60 全量复跑 844 passed，无 abort，**不需要再跳过该用例**。
+  `400 json_nesting_too_deep`；卡60 全量复跑 845 passed，无 abort，**不需要再跳过该用例**。
 - **临时跑法**（仅用于跑未含预检的旧构建；当前 0.2.3 源码不需要）：
 
   ```powershell

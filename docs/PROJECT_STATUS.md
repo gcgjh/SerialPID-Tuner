@@ -13,7 +13,7 @@ PC 上位机与内置模拟器可用；**ESP32 是当前唯一跑通的真机路
 
 | 项 | 值 |
 | --- | --- |
-| PC 回归 | **844 passed / 6 skipped / 52 subtests**（卡60 复跑，退出码 0；含卡51 辨识 21 例、卡52 模型跟踪 17 例、卡53 安全套件 74 例、卡55 fw_ver 守护 1 例，以及并行落盘的 API 辨识 / 固件一致性用例） |
+| PC 回归 | **845 passed / 6 skipped / 52 subtests**（卡60 复跑，退出码 0；含卡51 辨识 21 例、卡52 模型跟踪 17 例、卡53 安全套件 74 例、卡55 fw_ver 守护 1 例，以及并行落盘的 API 辨识 / 固件一致性用例） |
 | 版本来源 | `pc/serialpid/__init__.py` = `0.2.3`，三处已对齐（包 / `scripts/version_info.txt` / README） |
 | 开放缺陷 | B 类 **6** 条、P 类 **5** 条；无高危、无中危 |
 | 真机 | ESP32：PONG / PID_ACK / 50.00 ms 遥测 / NVS 跨复位全部实测；H750：仅 SWD 烧录与一次遥测，八步未完整跑通 |
@@ -32,8 +32,8 @@ PC 上位机与内置模拟器可用；**ESP32 是当前唯一跑通的真机路
 ## 本版明确没做
 
 - **不做 GitHub Release / 不推 tag / 不出分发页**：已只本地重打
-  `dist/SerialPID-Tuner-v0.2.3.exe`（2026-11-08 13:32:32，SHA-256
-  `d8303e19…67b1f`，FileVersion/ProductVersion `0.2.3.0`），旧 v0.2.1 产物已清掉；
+  `dist/SerialPID-Tuner-v0.2.3.exe`（2026-11-08 14:28:52，55,473,151 B，SHA-256
+  `0bb87911…f3840`，FileVersion/ProductVersion `0.2.3.0`），旧 v0.2.1 产物已清掉；
   `dist/` 被 `.gitignore` 忽略，产物不入库，报告见 `docs/releases/v0.2.3.md`。
 - **8 h 档没有重跑**：按用户决策关机中止，B-09 用 2.47 h 中断样本 + 4 h 档 + 30 min 分代三证同向
   判无罪；**不得写成“8 h 通过”**。
