@@ -145,6 +145,7 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-08 | 卡58 模型辨识报告与 API | ✅ | `model_report.py` 对话框 + `POST /api/model/identify`（纯计算、只读缓存、不下发）；空缓冲区 409、窗口越界 400 |
 | 2026-11-08 | 卡59 真机八步人工确认 | ✅（5/6/7 不适用/未测） | `bringup.md` §8.3 关账表：1–4、8 PASS；5/6 因当前固件仿真对象标“不适用”；7 未做阶跃验收；八步不整体关账 |
 | 2026-11-08 | 卡60 v0.2.3 遗留收口 | ✅ | 运行产物归入 `.gitignore`；CHANGELOG 补 API/安全、辨识、异步断言与环境差异；TASKS/ITERATION 勾选同步；全量 845 passed / 6 skipped，退出码 0 |
+| 2026-11-08 | 卡65 BUGS 批量清账 | ✅ | 三态复核：开放 B 5 / 待真机 5 / 已修复 20；B-12、B-08 等补齐「提交号 + 覆盖用例」；B-21 判与 B-20 不同根因（卡56 后复跑 2/3 仍原生退出，栈在 socket write）；登记 B-22（回滚用例偶发，卡61）、B-23（pyqtgraph LabelItem 告警）；自洽用例 5 passed，发布统计解析 5/20 |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`
 > 三模块；打包由 `scripts/build.bat` / `build.sh` 的 PyInstaller 命令行参数完成
