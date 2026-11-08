@@ -302,6 +302,22 @@ def test_switching_channel_while_connected_disconnects(win):
     assert "未连接" in win._state_label.text()
 
 
+def test_close_stops_sim_engine(win):
+    """关窗口也要停仿真引擎：close() 不走“断开”按钮，漏停会留下后台线程。"""
+    import serialpid.gui.main_window as mw
+
+    win._transport.setCurrentText(mw.CHANNEL_SIM)
+    win._connect_btn.click()
+    _pump(0.3)
+    engine = win._sim_engine
+    assert engine is not None and engine.is_running()
+
+    win.close()
+    _app().processEvents()
+    assert not engine.is_running()
+    assert win._sim_engine is None
+
+
 def test_sim_panel_collapsed_by_default(win):
     assert win._sim.is_expanded() is False
 
