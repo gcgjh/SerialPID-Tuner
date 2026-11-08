@@ -36,6 +36,7 @@ import pytest  # noqa: E402
 from serialpid.api import IdentifyUnavailable  # noqa: E402
 from serialpid.link_stats import LinkSnapshot  # noqa: E402
 from serialpid.model import TelemetrySample  # noqa: E402
+from qt_lifecycle import flush_deferred_deletes  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not _HAS_QT, reason="PySide6 不可用")
 
@@ -89,7 +90,7 @@ def window(tmp_path, monkeypatch):
     win._api.stop()
     win.close()
     win.deleteLater()
-    app.processEvents()
+    flush_deferred_deletes(app)
 
 
 def _fill_open_loop_step(win, t_end: float = 240.0) -> None:
@@ -273,7 +274,7 @@ def test_dialog_starts_with_empty_state(window):
         assert dialog.history_rows() == 0
     finally:
         dialog.deleteLater()
-        _app().processEvents()
+        flush_deferred_deletes(_app())
 
 
 def test_dialog_marks_not_identifiable_without_numbers(window):
@@ -290,7 +291,7 @@ def test_dialog_marks_not_identifiable_without_numbers(window):
         assert r2 != "—" and "不采用" in r2
     finally:
         dialog.deleteLater()
-        _app().processEvents()
+        flush_deferred_deletes(_app())
 
 
 def test_dialog_shows_parameters_and_confidence_for_usable_model(window):
@@ -305,7 +306,7 @@ def test_dialog_shows_parameters_and_confidence_for_usable_model(window):
         assert "s" in dialog.param_texts()["时间常数 τ1"]
     finally:
         dialog.deleteLater()
-        _app().processEvents()
+        flush_deferred_deletes(_app())
 
 
 def test_dialog_reports_unavailable_instead_of_blank(window):
@@ -318,4 +319,4 @@ def test_dialog_reports_unavailable_instead_of_blank(window):
         assert dialog.param_texts()["稳态增益 K"] == "—"
     finally:
         dialog.deleteLater()
-        _app().processEvents()
+        flush_deferred_deletes(_app())

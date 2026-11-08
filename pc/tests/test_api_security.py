@@ -65,6 +65,7 @@ from serialpid.protocol import (  # noqa: E402
     pack_pid_set,
     unpack_pid_set,
 )
+from qt_lifecycle import flush_deferred_deletes  # noqa: E402
 
 _SERVER_PATH = Path(__file__).resolve().parents[1] / "serialpid" / "api" / "server.py"
 
@@ -734,7 +735,7 @@ def window(tmp_path, monkeypatch):
     # 与 test_api_bridge 的 fixture 同口径：显式销毁，不等 GC 在后续用例
     # 或解释器退出时收 QObject（全量跑到并发用例时会被强拆成进程 Aborted）。
     win.deleteLater()
-    app.processEvents()
+    flush_deferred_deletes(app)
 
 
 @pytest.mark.skipif(not _HAS_QT, reason="PySide6 不可用")

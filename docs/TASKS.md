@@ -153,6 +153,7 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-08 | 卡68 IMC / λ 模型基整定建议 | ✅（模拟器，真机未验证） | `imc_tuning.py`（simc 默认 / rivera 备选，λ 1/2/3τ）；文献算例锁公式；真机定性模型 IMC 三档超调 0%、调节时间 577/1145/1586 s，Z-N Kp=19.62 / 超调 5.85%；Z-N 面板第三页签，只到建议不自动下发；`test_imc_tuning.py` + `test_imc_panel.py`；干净树全量 926 passed（净增 24 例） |
 | 2026-11-08 | 卡69 B-01 三态 / B-05 曲线显隐与日志导出 | ✅（真机 PONG 未 OBSERVED） | 固件 `app_status()` IDLE 三态 + 模拟器 `stop_control()` + 主机断言同步；`plot_panel` 四曲线独立开关 + `plot_visibility` 持久化；`log_panel` 2000 条事件环形缓冲 + 手动导出；PC 全量 950 passed / 6 skipped / 52 subtests（rc=0）；B-01 真机 PONG.status 仍归 P-05 |
 | 2026-11-08 | 卡70 v0.2.4 收口 | ✅ | 版本三处对齐 0.2.4；CHANGELOG 按 Added（稳定 / 实验性）/ Fixed / Known Issues 分级；CASE_STUDY 补辨识章节；PROJECT_STATUS 刷新；本地重打 v0.2.4 exe 并记哈希；不挂 Release、不推 tag |
+| 2026-11-08 | 卡71 B-21 原生 abort 定性与收口 | ✅ | WER 模块+偏移定位 `pyside6.abi3.dll` `0xc0000005` offset `0x183ea` / `ucrtbase.dll` `0xc0000409`，非 winsock；实测 `processEvents()` 不处理 DeferredDelete；新增 `qt_lifecycle.flush_deferred_deletes` + `conftest` 每例收尾 + window/dialog fixture 收口 + `test_qt_lifecycle` 回归；五文件组合连跑 **10/10** 214 passed（`card71-b21-sentinel-final-1..10.log`），安全+辨识 160 passed；BUGS B-21 移入已修复（24），`server.py` 未改一行；完整 AV 栈未取得（VEH 未触发） |
 | 2026-11-08 | 卡75 0.3.0 路线图（草案） | ⏳ | 新建 `docs/ROADMAP.md`：四方向（多对象复制 / 自适应闭环 / 多回路 / 分发）逐项给价值假设、依赖、S/M/L 工作量、风险，附不做清单与共同前置；INDEX / PROJECT_STATUS 已登记；**排序待主人确认**，确认前不作为出卡依据 |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`

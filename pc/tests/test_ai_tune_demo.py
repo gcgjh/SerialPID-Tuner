@@ -293,7 +293,10 @@ def test_closed_loop_rolls_back_when_worse(stub, tmp_path):
     assert state.params == state.baseline, "回滚后桩侧生效值应为调参前那组"
     text = report.read_text(encoding="utf-8")
     assert "已自动回滚" in text
-    assert "625" not in text  # 防止把 Ki 写成硬编码的 0.625
+    # 只盯参数表里的 Ki 列，别用裸子串 "625"：指标表的过零次数也可能是 625，
+    # 那是合法观测值，不是硬编码。这里防的是报告把 Ki 写成 0.625。
+    ki_row = next(line for line in text.splitlines() if line.startswith("| ki |"))
+    assert "0.625" not in ki_row
 
 
 def test_closed_loop_flat_is_not_reported_as_improvement(stub, tmp_path):

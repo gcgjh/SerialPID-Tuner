@@ -39,6 +39,7 @@ from serialpid.protocol import (  # noqa: E402
     pack_telemetry,
     unpack_pid_set,
 )
+from qt_lifecycle import flush_deferred_deletes  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not _HAS_QT, reason="PySide6 不可用")
 
@@ -91,7 +92,7 @@ def window(tmp_path, monkeypatch):
     # 全量跑到并发用例时，旧窗口的 QTimer/QObject 若还挂在 GC 里，
     # 会以 "Fatal Python error: Aborted" 的形式把整个进程带走。
     win.deleteLater()
-    app.processEvents()
+    flush_deferred_deletes(app)
 
 
 def _pump(app, predicate, timeout=3.0):

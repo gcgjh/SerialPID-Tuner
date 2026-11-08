@@ -23,6 +23,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from async_wait import thread_dump  # noqa: E402 - 必须在 sys.path 调整之后
+from qt_lifecycle import flush_deferred_deletes  # noqa: E402
 
 # 本机直接跑 GUI 用例时给一个不必开窗的平台；CI 里已经显式设了 xcb / offscreen，
 # setdefault 不会覆盖它。
@@ -98,6 +99,20 @@ def pytest_collection_finish(session) -> None:
         warnings.warn_explicit(
             finding.message, UserWarning, str(finding.path), finding.line
         )
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    """每个用例收尾后把 Qt 的 DeferredDelete 队列真正清掉（B-21）。
+
+    `deleteLater()` 只排队，`processEvents()` 不处理 DeferredDelete；夹具里常见的
+    `deleteLater(); processEvents()` 实际把 C++ 对象留到后续用例/GC 里直接析构。
+    这会在组合跑时以 pyside6/shiboken 的 access violation 或 ucrtbase 的 fail-fast
+    把整个 pytest 进程带走，且 faulthandler 只会把当时某个 server 写线程的栈
+    当成“现场”，误导根因。收口放在所有 fixture 之后、下一个用例之前。
+    """
+    yield
+    flush_deferred_deletes()
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
