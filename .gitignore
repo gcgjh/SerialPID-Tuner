@@ -31,6 +31,7 @@ docs/soak/*.err
 docs/soak/*.out
 docs/soak/**/*.json
 docs/soak/card55-bringup-report.md/
+docs/soak/card*-bringup-report*/
 mcu/test/*.log
 tools/*.log
 pc/presets.json
