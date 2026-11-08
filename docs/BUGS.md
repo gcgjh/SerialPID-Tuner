@@ -63,6 +63,7 @@
 | B-03 | `docs/ITERATION.md` 勾选状态滞后：通信层 / GUI / 模拟器等已完成项仍标未完成 | 路线图未随迭代同步，快速迭代后勾选落后于代码 | 本轮已就证同步 `docs/ITERATION.md:22-25`：缩放复位并入已完成项并注明「跟随最新 / 适应全部」，链路质量统计（card28）勾为完成，仍缺的「多曲线显隐 / 错误日志落盘 / 命令级 ACK 超时」保留未勾并指向 B-05、B-07。引证：`docs/ITERATION.md:22-25`（本次改动）+ `pc/serialpid/gui/plot_panel.py:214-215`（工具条按钮）+ `pc/serialpid/link_stats.py` |
 | B-12 | `test_fifty_reconnects_do_not_grow_resources` 在并发负载下偶发失败（报"仿真线程残留 4 条"） | 断言用**进程级** `threading.enumerate()` 判"没有 SimEngine 线程"，而引擎 `stop()` 是异步收尾：负载下 4 条刚收到停止信号的线程仍在 `sim/engine.py:201` 的 `time.sleep` 切片里，断言时刻正好落在它们退出前——线程栈已取证（卡44 dump 到 `docs/soak/full-run2.log`）。同时刻其余读数与"泄漏"完全矛盾：引擎 weakref 全死、句柄 362→362、线程 44→44、Python 内存 +0.12 MB、信号 receiver 数不变。**结论：产品无缺陷，坏的是测试判据** | **状态：测试判据修正，产品无缺陷**（卡48）。判据从"扫全进程的线程名"改为"本引擎自己的那条线程 `is_alive()`"：`_one_cycle` 在点「断开」**之前**握住 `engine._thread`（`stop()` 会先 `self._thread = None`，断开后引擎已不认识自己的线程，weakref 也问不了），断言用 `pc/tests/async_wait.py::wait_threads_dead` 每 50 ms 轮询一次、上限 3 s，失败信息带 `describe_threads`（名字 / ident / 卡在文件:行）。卡44 的临时 dump 插件已**转正**：`pc/tests/conftest.py::pytest_runtest_makereport` 在任意用例失败时自动追加 `thread dump`（当时线程列表与栈，滤掉 pytest 自身帧）。同批把 `pc/tests/test_comm_disconnect.py` 两处 0.5 s 固定窗口改成 2 s 轮询 + 线程栈（`test_reconnect_cycles_no_thread_growth` 也由按名字改为按线程对象比对），写法统一收在 `pc/tests/ASYNC_ASSERTIONS.md`。**未重跑掩盖**：4 h 压测并行下先复现 2 次失败再改断言（`docs/soak/full-run2.log`、`full-run4.log`）；改后本机全量**连续 10 次 593 passed / 6 skipped / 52 subtests、零失败**（Windows offscreen，在 HEAD 的干净工作树里跑，单次 94–102 s）。引证：`pc/tests/test_reconnect_resources.py::_one_cycle` 与断言、`pc/tests/async_wait.py`、`pc/tests/conftest.py`、`pc/tests/ASYNC_ASSERTIONS.md`、`docs/soak/full-run2.log` |
 | B-08 | `fw_ver` 三处口径曾不一致：模拟器默认与回环用例沿用 1.0 示例值 `0x10`，固件基线是 `PID_FW_VERSION=2u`（`0x02`），首联第 2 步会把模拟器判成"固件版本不对" | 模拟器/用例的示例值早于固件版本上调，未随 `PID_FW_VERSION` 同步 | **2026-11-08 已修复（卡55）**：`pc/serialpid/sim/engine.py:116` 默认改 `fw_version: int = 0x02`；`pc/tests/test_comm_loopback.py:42` 构造与 `:86` 断言同步改 `0x02`；新增守护用例 `pc/tests/test_fake_mcu_thin.py::test_sim_default_pong_matches_firmware_version` 断言默认 PONG 的 `fw_ver=0x02`。引证：固件唯一真相 `mcu/Inc/pid_app.h:40`（`PID_FW_VERSION 2u`）；`docs/PROTOCOL.md` §6.1 版本表 `v0.2.0 -> 0x02`；`docs/bringup.md` 自测记录已回填"模拟器已按 0x02 对齐"。长期单一来源做法仍留在下轮优化，不在本卡展开 |
+| B-11 | 离线模拟器不校验 PID 参数范围：`PID_SET` 收到 `Kp=1e9` 仍回 `PID_ACK(result=0)` 并写入 `engine.kp`，首联脚本离线演练第 3 步必 FAIL，容易被误读成固件问题 | 模拟器夹具未复刻固件量程；内置模拟器与 `tools/fake_mcu.py` 同源 | **2026-11-08 已修复（卡57）**：`SimEngine` 复刻固件 `PID_GAIN_ABS_MAX=1e4` / `PID_SP_ABS_MAX=1e5` / 阶跃幅值与保持时间上限，越界回显旧四值且 `result=1`（PID_SET）/ `ERROR(0x01)`（SP_SET），不再静默接受。引证：`pc/serialpid/sim/engine.py::_param_in_range`；`pc/tests/test_sim_firmware_parity.py::test_sim_rejects_kp_1e9_with_old_values`、`test_firmware_and_simulator_reply_byte_identical` |
 
 ## 二、仍存在（开放）
 
@@ -77,7 +78,6 @@
 | B-07 | 低 | 命令级应答超时仍缺：`pc/serialpid/comm.py`、`comm_qt.py`、`gui/main_window.py` 里只有 `pack_pid_ack` / `unpack_pid_ack` 的编解码，没有针对 `PID_ACK` 的定时器或超时判定（全文件 grep `ACK` 无超时逻辑）。链路级看门狗已覆盖链路死活（card28 / card32）：`comm.py` 的 `set_heartbeat` / `clamp_heartbeat` / `reset_stats`，心跳**默认关**（`main_window.py` 默认 0.0）、可在「工具 → 链路设置…」运行期开启并改周期，连续 3 次无 `PONG` 且同窗口无任何帧才判 `heartbeat-timeout` | 固件收下命令却不回 ACK 时，界面不会单独报「应答超时」，只能靠心跳判死（且心跳默认关）或人工从曲线看出没动作；这类"命令静默失败"最难排查 | 保留观察：心跳已覆盖"链路是否活着"，命令级超时待真机联调后再决定是否需要；若做，落在 `main_window` 的下发路径（发送时挂一次性定时器，收到对应 ACK 即撤销） |
 
 
-| B-11 | 低 | 离线模拟器不校验 PID 参数范围：`pc/serialpid/sim/engine.py:303-306` 收到 `PID_SET` 后直接 `self.kp, self.ki, self.kd, self.sp = kp, ki, kd, sp` 并回 `PID_ACK(result=0)`，无上下限 / 有限性校验；内置模拟器与 `tools/fake_mcu.py`（第 67-71 行建同一个 `SimEngine`）同源。实测证据：`docs/bringup.md:564-565` 记录首联脚本离线演练第 3 步 **FAIL**（"模拟器未拒绝 `Kp=1e9`，属模拟器缺口"）；card44 另做了直连复现（2026-11-07 19:59，`SimEngine(transport=桩)` + `handle_frame(PacketType.PID_SET, pack_pid_set(1e9, 0, 0, 25))`）→ 回出一帧 `PID_ACK`（0x11）且 `engine.kp == 1e9`，确实没有拒绝。对照固件侧：`mcu/test/app_host_test.c` 的「NaN 参数回 BAD_PARAM」本轮 PASS（MCU 主机测试 19:57 全通过） | 离线演练里"越界参数被拒"这条防线永远测不出来；首联第 3 步在模拟器上必然 FAIL，容易被读成"固件有问题" | 在 `SimEngine` 的 `PID_SET` 分支补范围校验（范围与 `config.py` / `PAYLOAD_FMT` 同源），越界回 `BAD_PARAM` 并记一条事件；同步改 `docs/bringup.md` 那句"属模拟器缺口"。属离线夹具修正，不涉及固件。**2026-11-08（卡55）补记**：固件侧量程校验已补齐（`PID_GAIN_ABS_MAX` / `PID_SP_ABS_MAX`，见 `docs/PROTOCOL.md` §4.3），本条现在只剩离线模拟器夹具；模拟器仍不回 `BAD_PARAM`，所以首联脚本干跑第 3 步仍会 FAIL |
 
 ## 二·A、观察中（证据在积累，暂不判缺陷）
 
@@ -102,10 +102,10 @@
 | B-18 | 语义类（已修） | `500` 响应体是 `f"{type(exc).__name__}: {exc}"`：实测把 `FileNotFoundError: C:\Users\shehu\.serialpid\config.json` 原样回给调用方——异常类名 + 绝对路径，正是卡片第 7 面禁止的内容 | 兜底分支把异常文本直接拼进响应体 | 改成固定文案 `INTERNAL_ERROR_BODY`（不含类名 / 文本 / 路径 / 栈），异常仍由 `_LOG.exception` 落日志；响应序列化失败（如运行时混进 NaN）也回落同一段 500，不再无声断连。引证：`server.py::INTERNAL_ERROR_BODY`、`_send_json`；`test_api_security.py::test_500_body_does_not_leak_internals`（同时断言日志里仍有异常）、`test_500_body_is_identical_across_different_failures`、`test_nan_in_runtime_status_is_readable_500` |
 | B-19 | 加固类（记录，未改行为） | ① `http_api.token` 配错（非字符串或 >128 字符）时 `load_config` **置空并只给 warning**，等于静默关掉鉴权；② 服务端无法识别"自动调参运行中"，写端点不会返回 `409`，人机/多客户端互斥全靠使用者自觉；③ 无速率限制、无 per-client 身份与审计日志；④ 支持 `chunked` 传输（明确 400，不挂连接） | 单用户桌面工具的定位：token 是"防手滑"不是身份体系；引入租约/会话会把复杂度抬到多租户服务的量级，且租约误用会造成 API 永久 409 | 不改代码，改为**写死语义 + 用例钉住**：`docs/AI_API.md` §9.3（token 局限，含"启动后核对 `token_required`"的运维动作）、§9.4（并发与互斥：单写锁、人机不串账、后写生效、不做 409 的理由）、§9.1（不做的五项加固项）。引证：`test_api_security.py::test_fifty_concurrent_writes_all_get_definitive_answers`、`test_ui_ack_does_not_settle_api_request`、`test_ui_write_after_api_write_is_the_effective_one`、`test_token_compare_is_constant_time` |
 
-| B-20 | 崩溃类（修复中，卡56） | 全量 pytest 跑到 `test_deeply_nested_body_is_400_not_500` 时进程 **`Fatal Python error: Aborted`**（审查方环境连续三次；faulthandler 栈在 `_send_raw → socket write`，测试线程等响应）；常量级请求（嵌套几千层 `[[[[…]]]]`）即可打死整个上位机 | Python 3.13.3 的 json C 解析器（`_json`）对超深嵌套不抛 `RecursionError`，直接 C 层 abort；64 KiB body 上限拦不住几百字节的 payload | 工作树已加 `safe_json_loads` 深度预检（`JSON_MAX_NESTING=64`，字符串字面量内括号不计深）并补边界用例；待卡56 连续三次全量验收、提交后转为修复完成。引证：`server.py::safe_json_loads`、`_json_exceeds_nesting_limit`；`test_api_security.py::test_deeply_nested_body_is_400_not_500`、`test_nesting_exactly_limit_is_accepted`、`test_nesting_one_over_limit_is_rejected` |
+| B-20 | 崩溃类（已修，卡56） | 全量 pytest 跑到 `test_deeply_nested_body_is_400_not_500` 时进程 **`Fatal Python error: Aborted`**（审查方环境连续三次；faulthandler 栈在 `_send_raw → socket write`，测试线程等响应）；常量级请求（嵌套几千层 `[[[[…]]]]`）即可打死整个上位机 | Python 3.13.3 的 json C 解析器（`_json`）对超深嵌套不抛 `RecursionError`，直接 C 层 abort；64 KiB body 上限拦不住几百字节的 payload | 已加 `safe_json_loads` 深度预检（`JSON_MAX_NESTING=64`，字符串字面量内括号不计深）并补边界用例，提交 `2e15da4`；卡60 复跑全量 844 passed、无 abort。引证：`server.py::safe_json_loads`、`_json_exceeds_nesting_limit`；`test_api_security.py::test_deeply_nested_body_is_400_not_500`、`test_nesting_exactly_limit_is_accepted`、`test_nesting_one_over_limit_is_rejected` |
 
 > 卡53 未改产品行为（除 B-15/B-16/B-17/B-18 四处修复）；`/api/step` 仍 501，没有新增写端点。
-> B-20 是卡56 修复中的 DoS，放在本表专项记录，不计入开放 B 类与“已修复”统计。
+> B-20 由卡56 修复后计入“已修复”统计（见第五节）。
 
 ## 三、待真机确认（开放，主机侧无法闭环）
 
@@ -149,10 +149,10 @@ B-19 是"加固类记录"（只写死语义、未改行为），两者都不改�
 
 | 项 | 数量 | 说明 |
 | --- | --- | --- |
-| 开放缺陷（B 类） | 6 | B-01、B-02、B-05、B-06、B-07、B-11（B-08 已修复；B-09 已关案；B-10 已收敛） |
+| 开放缺陷（B 类） | 5 | B-01、B-02、B-05、B-06、B-07（B-08/B-11 已修复；B-09 已关案；B-10 已收敛） |
 | 待真机确认（P 类） | 5 | P-01–P-05，全部卡在硬件 / 上板前置 |
-| 已修复 | 18 | 本节「一、已修复」10 + 4 = 14（F-01–F-10、B-03、B-04、B-08、B-12），加卡53「二·B」已修的 B-15–B-18 四项 |
-| 严重度分布 | 低 6 / 中 0 / 高 0 | B-08（唯一“中”）已由卡55 修复，B-09 已关案，开放项全部为低 |
+| 已修复 | 20 | 本节「一、已修复」10 + 4 = 14（F-01–F-10、B-03、B-04、B-08、B-12），加卡53「二·B」已修的 B-15–B-18 四项，加卡57 的 B-11、卡56 的 B-20 |
+| 严重度分布 | 低 5 / 中 0 / 高 0 | B-08（唯一“中”）已由卡55 修复，B-09 已关案，开放项全部为低 |
 
 **建议下一批（v0.3 前）的修复顺序**，依据是"会不会把人带错 × 是否阻塞真机结论"：
 
@@ -161,7 +161,7 @@ B-19 是"加固类记录"（只写死语义、未改行为），两者都不改�
    ESP32 口径已有实测；H750 恢复前仍标“挂起”，不再作为 v0.2.2 的阻塞项。
 3. **P-05 / P-01**（阻塞项）——19:56 复核本机无串口，前置回到"先插板"；八步 0/8 是
    **所有真机结论的前置**；它不修，B-01 / P-03 永远只能写"未确认"。
-4. **B-11**（低，已确认）——离线演练第 3 步必 FAIL，会被人误读成固件问题；改动只在
+4. **B-11（已修复，卡57）**——离线演练第 3 步曾必 FAIL，会被人误读成固件问题；模拟器已复刻固件量程，改动只在
    `SimEngine` 的 `PID_SET` 分支 + 一句文档，性价比最高（固件侧量程已由卡55 补齐）。
 5. **B-07**（低但高频）——命令静默失败是用户最难自查的故障类型，且心跳默认关（`main_window.py:101`
    `DEFAULT_HEARTBEAT_INTERVAL_S = 0.0`，19:56 复核仍为 0）；实现成本低。

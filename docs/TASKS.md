@@ -140,6 +140,11 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-08 | 卡53 AI 通道安全验收 | ✅ | `pc/tests/test_api_security.py` 74 例（量程注入、畸形/超大 body、token、并发、ACK 超时、绑定、信息泄露）；修 B-15–B-18，B-19 写死语义；`docs/AI_API.md` §9 安全模型与互斥；全量常驻 |
 | 2026-11-08 | 卡54 v0.2.3 收口与长稳结论 | ✅ | B-09 关案（30 min / 4 h / 8 h 中断三证同向，不声称 8 h 通过）；修复 API 生命周期（连接记账 + 定时器 stop）；发布报告 `docs/releases/v0.2.3.md`；版本三处对齐；不发布、不推 tag；全量 750 passed / 6 skipped |
 | 2026-11-08 | 卡55 固件量程与 fw_ver 口径 | ✅（固件待重烧） | `pid_app.c` 的 `PID_SET` / `SP_SET` / NVM 快照统一量程（Kp/Ki/Kd ≤10000、SP ≤100000），越界全不生效；`fw_ver` 0x02 对齐并加守护用例；`docs/PROTOCOL.md` 补拒绝语义，B-08 关闭；host_test 覆盖，真机未重烧 |
+| 2026-11-08 | 卡56 深层 JSON DoS | ✅ | `safe_json_loads` 解析前扫 64 层嵌套，超限 `400 json_nesting_too_deep`；字符串内括号不计深；B-20 关闭，844 passed 无 abort |
+| 2026-11-08 | 卡57 模拟器固件一致性 | ✅ | `SimEngine` 复刻固件量程/阶跃/丢弃语义，与固件 ACK 逐字节一致；B-11 关闭，首联第 3 步不再误判 |
+| 2026-11-08 | 卡58 模型辨识报告与 API | ✅ | `model_report.py` 对话框 + `POST /api/model/identify`（纯计算、只读缓存、不下发）；空缓冲区 409、窗口越界 400 |
+| 2026-11-08 | 卡59 真机八步人工确认 | ✅（5/6/7 不适用/未测） | `bringup.md` §8.3 关账表：1–4、8 PASS；5/6 因当前固件仿真对象标“不适用”；7 未做阶跃验收；八步不整体关账 |
+| 2026-11-08 | 卡60 v0.2.3 遗留收口 | ✅ | 运行产物归入 `.gitignore`；CHANGELOG 补 API/安全、辨识、异步断言与环境差异；TASKS/ITERATION 勾选同步；全量 844 passed / 6 skipped，退出码 0 |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`
 > 三模块；打包由 `scripts/build.bat` / `build.sh` 的 PyInstaller 命令行参数完成

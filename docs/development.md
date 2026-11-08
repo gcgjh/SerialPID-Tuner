@@ -249,12 +249,13 @@ pytest tests -q
 
 - **现象**：全量跑到 `tests/test_api_security.py::test_deeply_nested_body_is_400_not_500`
   时进程 `Fatal Python error: Aborted`（审查方环境连续三次复现，faulthandler 栈停在
-  `api/server.py` 的 socket write）；同一套件在执行方环境可跑出 750 passed。
+  `api/server.py` 的 socket write）；同一套件在执行方环境可跑出 844 passed。
 - **根因**：Python 3.13.3 的 json C 解析器（`_json`）对超深嵌套不抛 `RecursionError`，
   直接 C 层 abort。这是卡56 的 DoS 根因，不是用例或业务代码的偶发。
-- **当前状态**：卡56 修复中。工作树已加 `safe_json_loads` 深度预检（64 层上限，字符串
-  字面量内的括号不计深度），尚未作为卡56 验收提交；本版不声称该环境差异已消除。
-- **临时跑法**（修复提交前，或跑未含预检的旧构建）：
+- **当前状态**：**已修复（卡56，提交 `2e15da4`）**。`safe_json_loads` 在进解析器前逐字节
+  扫嵌套深度（64 层上限，字符串字面量内的括号不计深），超限回
+  `400 json_nesting_too_deep`；卡60 全量复跑 844 passed，无 abort，**不需要再跳过该用例**。
+- **临时跑法**（仅用于跑未含预检的旧构建；当前 0.2.3 源码不需要）：
 
   ```powershell
   cd pc
@@ -262,9 +263,9 @@ pytest tests -q
   python -m pytest tests -q --deselect tests/test_api_security.py::test_deeply_nested_body_is_400_not_500
   ```
 
-  也可以升级到 Python 3.13.4+（C 层行为已修正）；这是环境建议，不是修复方案——
+  旧构建也可以升级到 Python 3.13.4+（C 层行为已修正）；这是环境建议，不是修复方案——
   代码层防御必须独立成立。
-- **删除条件**：卡56 连续三次全量验收并提交后，删除本节与 CHANGELOG 的对应 Known Issue。
+- **保留说明**：本节作为历史环境差异留档；后续确认无旧构建依赖后可删除。
 
 ## 6. 打包内部结构
 
