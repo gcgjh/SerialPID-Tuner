@@ -32,6 +32,7 @@
 | [MODEL_TRACKING.md](MODEL_TRACKING.md) | 定时模型辨识与漂移跟踪：`tools/model_tracker.py` 的只读边界、漂移判据、LLM 降级路径 |
 | [ITERATION.md](ITERATION.md) | 迭代路线、每个版本的取舍与风险 |
 | [BUGS.md](BUGS.md) | 已知问题与限制清单（含"为什么不修"） |
+| [SIM_FIRMWARE_PARITY.md](SIM_FIRMWARE_PARITY.md) | 固件 ↔ 模拟器协议一致性审计：量程 / 长度 / 错误码逐条对照，帧级对比测试与复测记录 |
 | [TASKS.md](TASKS.md) | 任务卡与验收口径的归档 |
 
 ## 测试与压测

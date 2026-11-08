@@ -132,6 +132,18 @@ uint16_t crc16_modbus(const uint8_t *data, uint16_t len) {
 - **`SP_SET` 拒绝语义**：越界或非有限时回 `ERROR(0x70)`，`code=0x01`（`PID_ERR_PARAM`），旧 SP 继续生效；`SP_SET` 成功时按协议不回 ACK。
 - **上电恢复**：Flash/NVS 中的参数快照在加载时同样过量程复核；历史快照若越界，按无效快照处理，回落到固件默认值，避免非法参数跨重启继续生效。
 
+### 4.4 STEP_START 的参数合法性与应答
+
+| 条件 | 固件行为 |
+| --- | --- |
+| 载荷长度 ≠ 8 | `ERROR(0x70)`，`code=0x02`（`PID_ERR_PAYLOAD`），原文 `STEP_START needs 8 bytes` |
+| `amplitude` 非有限，或 `|amplitude| > 1000` | `ERROR(0x70)`，`code=0x05`（`PID_ERR_STEP`），原文 `STEP param out of range` |
+| `hold_ms == 0` 或 `hold_ms > 60000` | 同上，`ERROR(0x05)`；**0 不是"一直保持"** |
+| 合法 | 回 `STEP_EVENT`（`phase=1 RUNNING`，`elapsed=0`）；已在阶跃中时先回一条 `IDLE` 再回 `RUNNING` |
+| `STEP_STOP` 且当前无阶跃 | 静默，不回帧 |
+
+模拟器与固件使用同一判据；`STEP_EVENT` 的第二个字段是**从本次阶跃开始算的 elapsed 毫秒**，不是全局时间戳。
+
 ## 5. 对齐测试向量（双方必须复现）
 
 > 本节 CRC 整数值一律按帧内两字节**小端**解读；数值与字节序列冲突时以字节序列为准
