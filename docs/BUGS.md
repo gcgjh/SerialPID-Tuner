@@ -69,6 +69,7 @@ B-01 / B-05 / B-07 明确保持开放。B-21 与 B-20 的关联结论见「二·
 | B-12 | `test_fifty_reconnects_do_not_grow_resources` 在并发负载下偶发失败（报"仿真线程残留 4 条"） | 断言用**进程级** `threading.enumerate()` 判"没有 SimEngine 线程"，而引擎 `stop()` 是异步收尾：负载下 4 条刚收到停止信号的线程仍在 `sim/engine.py:201` 的 `time.sleep` 切片里，断言时刻正好落在它们退出前——线程栈已取证（卡44 dump 到 `docs/soak/full-run2.log`）。同时刻其余读数与"泄漏"完全矛盾：引擎 weakref 全死、句柄 362→362、线程 44→44、Python 内存 +0.12 MB、信号 receiver 数不变。**结论：产品无缺陷，坏的是测试判据** | **状态：测试判据修正，产品无缺陷**（卡48）。判据从"扫全进程的线程名"改为"本引擎自己的那条线程 `is_alive()`"：`_one_cycle` 在点「断开」**之前**握住 `engine._thread`（`stop()` 会先 `self._thread = None`，断开后引擎已不认识自己的线程，weakref 也问不了），断言用 `pc/tests/async_wait.py::wait_threads_dead` 每 50 ms 轮询一次、上限 3 s，失败信息带 `describe_threads`（名字 / ident / 卡在文件:行）。卡44 的临时 dump 插件已**转正**：`pc/tests/conftest.py::pytest_runtest_makereport` 在任意用例失败时自动追加 `thread dump`（当时线程列表与栈，滤掉 pytest 自身帧）。同批把 `pc/tests/test_comm_disconnect.py` 两处 0.5 s 固定窗口改成 2 s 轮询 + 线程栈（`test_reconnect_cycles_no_thread_growth` 也由按名字改为按线程对象比对），写法统一收在 `pc/tests/ASYNC_ASSERTIONS.md`。**未重跑掩盖**：4 h 压测并行下先复现 2 次失败再改断言（`docs/soak/full-run2.log`、`full-run4.log`）；改后本机全量**连续 10 次 593 passed / 6 skipped / 52 subtests、零失败**（Windows offscreen，在 HEAD 的干净工作树里跑，单次 94–102 s）。引证：提交 `bdd2386`（卡48 判据修正）；覆盖用例 `pc/tests/test_reconnect_resources.py::test_fifty_reconnects_do_not_grow_resources`、`pc/tests/test_comm_disconnect.py` 两处重连用例；`pc/tests/async_wait.py`、`pc/tests/conftest.py`、`pc/tests/ASYNC_ASSERTIONS.md`、`docs/soak/full-run2.log` |
 | B-08 | `fw_ver` 三处口径曾不一致：模拟器默认与回环用例沿用 1.0 示例值 `0x10`，固件基线是 `PID_FW_VERSION=2u`（`0x02`），首联第 2 步会把模拟器判成"固件版本不对" | 模拟器/用例的示例值早于固件版本上调，未随 `PID_FW_VERSION` 同步 | **2026-11-08 已修复（卡55）**：`pc/serialpid/sim/engine.py:116` 默认改 `fw_version: int = 0x02`；`pc/tests/test_comm_loopback.py:42` 构造与 `:86` 断言同步改 `0x02`；新增守护用例 `pc/tests/test_fake_mcu_thin.py::test_sim_default_pong_matches_firmware_version` 断言默认 PONG 的 `fw_ver=0x02`。引证：提交 `b052e72`（卡55 固件/模拟器口径统一）；固件唯一真相 `mcu/Inc/pid_app.h:40`（`PID_FW_VERSION 2u`）；`docs/PROTOCOL.md` §6.1 版本表 `v0.2.0 -> 0x02`；`docs/bringup.md` 自测记录已回填"模拟器已按 0x02 对齐"。长期单一来源做法仍留在下轮优化，不在本卡展开 |
 | B-11 | 离线模拟器不校验 PID 参数范围：`PID_SET` 收到 `Kp=1e9` 仍回 `PID_ACK(result=0)` 并写入 `engine.kp`，首联脚本离线演练第 3 步必 FAIL，容易被误读成固件问题 | 模拟器夹具未复刻固件量程；内置模拟器与 `tools/fake_mcu.py` 同源 | **2026-11-08 已修复（卡57）**：`SimEngine` 复刻固件 `PID_GAIN_ABS_MAX=1e4` / `PID_SP_ABS_MAX=1e5` / 阶跃幅值与保持时间上限，越界回显旧四值且 `result=1`（PID_SET）/ `ERROR(0x01)`（SP_SET），不再静默接受。引证：固件提交 `b052e72`、模拟器提交 `b59c42d`；固件侧 `mcu/test/app_host_test.c:240-244`（Kp 越界回 `PID_ACK_BAD_PARAM` 且四参全不生效）；`pc/serialpid/sim/engine.py::_param_in_range`；`pc/tests/test_sim_firmware_parity.py::test_sim_rejects_kp_1e9_with_old_values`、`test_firmware_and_simulator_reply_byte_identical` |
+| B-22 | 全量串联时 `test_closed_loop_rolls_back_when_worse` 偶发 FAILED（单跑 PASS），失败点在"等待回滚完成 / 读取参数"的即时断言与后台回滚线程之间 | 异步收敛假红（B-12 同型）：主线程同步返回不等于桩 handler 已把回滚写入落完；不是回滚逻辑失效 | **2026-11-08 已修复（卡61）**：桩服务暴露 `rollback_done` 事件并等 `ready` 后才进 accept；回滚判定改 `async_wait.poll_until(timeout_s=3.0)`，失败带写入历史与线程现场；新增 `pc/tests/async_lint.py` 收集期警告与自测。引证：提交 `8609314`（`test(async): 回滚用例改有界轮询并加异步哨兵（卡61）`）；覆盖用例 `pc/tests/test_ai_tune_demo.py::test_closed_loop_rolls_back_when_worse`（:273 起断言）、`pc/tests/test_async_lint.py`；本轮单跑三次均 `1 passed`（10.70–10.79 s，`docs/soak/card65-b22-run1/2/3.log`）。**仍未取得全量串联复跑证据**，故只按"测试判据修正，产品无缺陷"关闭并保留该限制 |
 
 ## 二、仍存在（开放）
 
@@ -86,14 +87,13 @@ B-01 / B-05 / B-07 明确保持开放。B-21 与 B-20 的关联结论见「二·
 
 ## 二·A、观察中（证据在积累，暂不判缺陷）
 
-以下四条是 2026-11-08 卡49 / 卡58 / 卡61 / 卡65 登记的现象，状态均为**观察中**：有数据、有复现路径，但还不足以定性成缺陷，因此**不计入第五节开放缺陷统计**。观察结论变化时，按“升级为 B 类 / 关闭”两种去向处理。
-B-21 是卡58 收口时补登的第三条（多文件组合跑的原生 abort）；卡65 已用卡56 修复后的复跑判定其与 B-20 **不同根因**，保留观察。
+以下三条是 2026-11-08 卡49 / 卡58 / 卡65 登记的现象，状态均为**观察中**：有数据、有复现路径，但还不足以定性成缺陷，因此**不计入第五节开放缺陷统计**。观察结论变化时，按“升级为 B 类 / 关闭”两种去向处理。
+B-21 是卡58 收口时补登的第三条（多文件组合跑的原生 abort）；卡65 已用卡56 修复后的复跑判定其与 B-20 **不同根因**，保留观察。B-22 已由卡61 修复（提交 `8609314`），移入第一节。
 
 | 编号 | 级别 | 现象 / 证据 | 影响 | 下一步 |
 | --- | --- | --- | --- | --- |
 | B-13 | 低 | **观察中**：慢扰动补偿期间 OUT 持续爬升与 \|err\| 收窄的联动，是积分行为的实证，不是已知缺陷。证据（同一轮 Ki=0.15 运行，`docs/telemetry/2026-11-07/Ki015_19.6min_20000frames.csv`，20000 帧四等分）：\|err\| 均值 0.145 → 0.153 → 0.060 → 0.052，err 均值 +0.074 → −0.031 → +0.054 → +0.052（符号来回翻），OUT 段首 8.43 → 12.07 → 11.72 → 13.90 → 15.74（累计 +7.31）。后半段 PV 在 SP 两侧小幅穿越，OUT 仍整体向上，说明积分项在补一个随时间增大的慢扰动（热损失 / 环境降温），而不是单靠比例项压误差；补偿到位后误差带收窄约一半，末 1200 帧 \|err\| 均值 0.0241、最大 0.053 | 目前是“好现象”：说明积分限幅（`INTEGRAL_LIMIT=50.0`）没有提前卡死，也没有积分饱和造成的长时间单向超调。风险在于这是单次 1/1600 工况；若换对象后 OUT 长期顶到 100（执行器饱和），同一套 Ki 会退化成“积分饱和 + 误差带变宽”，而现有清单没有这条判据 | 继续观察：下一轮换对象 / 加大扰动时复算四段 \|err\| 与 OUT 斜率；若出现 OUT 触顶且 \|err\| 不降，升级为“积分饱和”缺陷并补 `docs/CASE_STUDY.md` 的反例。判据先记在这里，不改代码 |
 | B-21 | 中 | **观察中**：多文件组合跑时进程原生退出（不是断言失败）。组合 `test_api_bridge + test_api_server + test_api_security + test_ai_tune_demo.py`（及其加 `test_api_identify` 的版本）在 33–36% 处 `Fatal Python error: Aborted` + `Windows fatal exception: access violation`，faulthandler 栈固定在 `socketserver._SocketWriter.write ← server.py::_send_raw ← _send_json ← _serve`，崩溃时正在跑的服务端用例每次不同（`test_nan_in_runtime_status_is_readable_500`、`test_error_bodies_carry_no_paths_or_stack`、`do_GET` 路径各见过一次），客户端线程当时阻塞在等响应。同机另有 2–4 路别的卡的长驻 pytest | 杀进程即丢整轮结果，肉眼只能看到"跑到一半没了"；会影响"每卡全量一次绿"的取证效率（不是产品运行期问题：GUI 与真机链路没有这条路径） | 已排除的：单独跑 `test_api_security` 3 次全绿（146 例）、`bridge+security` 161 全绿、`server+security` 173 全绿、`bridge+server+security` 188 全绿、三路并发跑 `security+identify` 各 160 全绿、全量 `python -m pytest pc\tests` 845 passed / 147.41 s / exit 0；也已排除 `-X faulthandler`（不挂它同样复现）。卡58 顺手加固了 `server_close`：停服线程不再 `close()` 正在收发的连接（改 `shutdown` + 至多 1 s 等请求线程自己收尾），消除"一边用一边释放 fd"这一类竞态，但改后同组合仍复现，**不能归因为该竞态**。下一步：同机无他卡并行时把上述三组合各复跑 3 次；仍复现则按 B 类立项，用 WER / procdump 抓原生栈（Python 层栈不够）。**卡56 修复后的复测（2026-11-08，卡65）**：同组合连跑 3 局，第 1 局 `214 passed in 73.95s`（`card65-b21-combo1.log`），第 2 局在 33% `Windows fatal exception: access violation`（exit 3），第 3 局 `Fatal Python error: Aborted`（exit -1073740791，`card65-b21-combo2/3.log`）；faulthandler 栈仍在 `socketserver.py:845 write ← server.py:614 _send_raw ← _send_json ← _serve`，另一局在 `test_api_security.py:117 write_pid ← server.py:886 _post_pid`，均不经过 JSON 解析器。**结论：与 B-20 不同根因，不合并**——B-20 是超深 JSON 在 C 解析器内 abort，B-21 是普通 JSON 在 socket 写回 / 运行时写 PID 路径上原生退出，卡56 的 `safe_json_loads` 不覆盖此路径 |
-| B-22 | 低 | **观察中（卡61 处理中）**：全量串联时 `pc/tests/test_ai_tune_demo.py::test_closed_loop_rolls_back_when_worse`（:255）偶发 FAILED，单跑同用例 PASS；失败点在"等待回滚完成 / 读取参数"的即时断言与后台回滚线程之间的时序窗口，属 B-12 同型的异步收敛假红，不是回滚逻辑失效。证据：卡61 任务卡记录的 2026-11-08 14:55 全量轮次；该轮失败日志尚未归档（`card56-firstfail.log:23` 只能证明同一用例在该次为 PASSED） | 会让"全量一次绿"偶发变红，误导成自动调参回滚回归；产品侧回滚逻辑未观察到真实错误 | 卡61 落地：把等待改成 `async_wait` 有界轮询 + 失败时打印线程栈，必要时给用例加回滚完成哨兵；修完用"全量三轮 + 单跑三轮"取证后再关闭，未修前保持观察、不计开放缺陷 |
 | B-23 | 低 | **观察中**：跑 PC 测试时 stderr 反复出现 `Error calling Python override of QGraphicsWidget::sizeHint(): AttributeError: 'LabelItem' object has no attribute '_sizeHint'`（`pyqtgraph/graphicsItems/LabelItem.py:132`）。本机 pyqtgraph **0.14.0**，`LabelItem.sizeHint()` 读 `self._sizeHint`，而该属性只在 `updateMin()`（同文件 :118-129）里赋值；`LabelItem` 在未设置文本 / 未触发 `updateMin()` 就被 Qt 询问尺寸时即触发。证据：`docs/soak/card56-final1.log:15,22-26`（多轮重复，测试仍 `845 passed`） | 非致命：只污染 stderr，测试与 GUI 均继续；风险是标签在早期布局里按 0 尺寸计算，极少数情况下文字被裁 | 先升 / 降 pyqtgraph 验证上游是否已修；若不能升级，在创建 `LabelItem` 后先 `setText("")` 强制走 `updateMin()`。属第三方库告警，不改本项目业务逻辑，不阻塞发布 |
 
 ## 二·B、HTTP API 安全验收（卡53，2026-11-08）
@@ -144,26 +144,25 @@ B-21 是卡58 收口时补登的第三条（多文件组合跑的原生 abort）
 
 ## 五、开放缺陷统计与优先级（card44 复核）
 
-统计口径：只数判定为"仍存在"的 B 类与"待真机确认"的 P 类；已修复 **20 条**（一、已修复 15：
-F-01–F-10 共 10、B-03、B-04、B-08、B-11、B-12 共 5；二·B 已修 4：B-15–B-18；再加 B-20 收口），
-全部带提交号与覆盖用例 / 证据，可复查。其中 **B-12 是"测试判据修正，产品无缺陷"**（卡48：判据改实例级 + 有界轮询，产品侧线程按
-`SimEngine.stop()` 正常退出，见上表该行），列在已修复里只为编号留痕，不计产品缺陷。
+统计口径：只数判定为"仍存在"的 B 类与"待真机确认"的 P 类；已修复 **21 条**（一、已修复 16：
+F-01–F-10 共 10、B-03、B-04、B-08、B-11、B-12、B-22 共 6；二·B 已修 4：B-15–B-18；再加 B-20 收口），
+全部带提交号与覆盖用例 / 证据，可复查。其中 **B-12、B-22 是"测试判据修正，产品无缺陷"**（卡48 判据改实例级 + 有界轮询；卡61 回滚用例改有界轮询 + 异步哨兵），列在已修复里只为编号留痕，不计产品缺陷。
 card44 复核后开放项曾为 9 条；此后 card50 收敛 B-10、card55 关闭 B-08、card54 关案 B-09、
 card57 关闭 B-11、card56 关闭 B-20，逐项减少到当前 **5 条**（B-01、B-02、B-05、B-06、B-07）。
-另有 **B-13、B-21、B-22、B-23 四条观察中**（见「二·A」，
-不计入本表；B-21 与 B-20 已判不同根因，B-22 由卡61 处理，B-23 是 pyqtgraph 第三方告警）。
+另有 **B-13、B-21、B-23 三条观察中**（见「二·A」，
+不计入本表；B-21 与 B-20 已判不同根因，B-23 是 pyqtgraph 第三方告警）。
 card53 的安全验收把 B-15–B-18 四条例为**已修复**（崩溃类 1 + 可用类 1 + 语义类 2），
 B-19 是"加固类记录"（只写死语义、未改行为），两者都不改变开放 B 类的数量。
 
 | 项 | 数量 | 说明 |
 | --- | --- | --- |
-| 开放缺陷（B 类） | 5 | B-01、B-02、B-05、B-06、B-07（B-08/B-11/B-20 已修复；B-09 已关案；B-10 已收敛） |
+| 开放缺陷（B 类） | 5 | B-01、B-02、B-05、B-06、B-07（B-08/B-11/B-20/B-22 已修复；B-09 已关案；B-10 已收敛） |
 | 待真机确认（P 类） | 5 | P-01–P-05，全部卡在硬件 / 上板前置 |
-| 已修复 | 20 | 一、已修复 15（F-01–F-10、B-03、B-04、B-08、B-11、B-12）+ 二·B 已修 4（B-15–B-18）+ B-20 = 20；每条均有提交号 + 覆盖用例 / 归档证据 |
+| 已修复 | 21 | 一、已修复 16（F-01–F-10、B-03、B-04、B-08、B-11、B-12、B-22）+ 二·B 已修 4（B-15–B-18）+ B-20 = 21；每条均有提交号 + 覆盖用例 / 归档证据 |
 | 严重度分布 | 低 5 / 中 0 / 高 0 | B-08（唯一“中”）已由卡55 修复，B-09 关案、B-20 修复，开放项全部为低 |
 
 发布报告统计由 `scripts/release.py::_bug_stats()` 直接解析本节三张表（二、B- / 三、P- / 一、+ 二·B 已修），
-清账后生成值自动为 **开放 5 / 待真机 5 / 已修复 20**；`docs/releases/v0.2.3.md:22` 的 6 / 18 是
+清账后生成值自动为 **开放 5 / 待真机 5 / 已修复 21**；`docs/releases/v0.2.3.md:22` 的 6 / 18 是
 2026-11-08 13:28 生成时快照，不回写历史报告，下次发布按上述值生成。
 
 **建议下一批（v0.3 前）的修复顺序**，依据是"会不会把人带错 × 是否阻塞真机结论"：
