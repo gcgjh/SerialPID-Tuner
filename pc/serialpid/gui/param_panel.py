@@ -240,6 +240,7 @@ class ParamPanel(QWidget):
         self._apply_sp = QPushButton("仅下发 SP")
         self._apply_sp.setToolTip("只把设定值下发到板子，不动 PID 增益")
         self._ack_label = QLabel("未下发")
+        self._ack_label.setWordWrap(True)
         self._ack_label.setStyleSheet("color: #888;")
 
         # 两个下发按钮等宽（卡20）：等拉伸，不用固定宽度——换字体 / 换语言也不会不齐
