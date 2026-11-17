@@ -95,6 +95,11 @@ def test_step_start_waits_for_running_event_not_a_plain_ack():
     core, transport, timeouts = _open_core(0.5)
     try:
         core.send(PacketType.STEP_START)
+        # 普通 PID_ACK 不能结清 STEP_START：它等的是事件，不是 ACK
+        transport.emit(encode(PacketType.PID_ACK, pack_pid_ack(1.0, 0.0, 0.0, 1.0, 0)))
+        # async-ok: 负向观察窗，确认普通 ACK 不会错误撤销阶跃等待
+        time.sleep(0.2)
+        assert core._pending  # noqa: SLF001
         transport.emit(encode(PacketType.STEP_EVENT, pack_step_event(StepPhase.RUNNING, 10)))
         assert _wait_until(lambda: not core._pending, timeout=0.8)
         # async-ok: 负向观察窗，STEP_EVENT 已到后不得再报超时
