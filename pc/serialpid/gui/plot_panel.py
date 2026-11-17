@@ -58,6 +58,12 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pyqtgraph as pg
+
+from .pyqtgraph_compat import install_labelitem_sizehint_guard
+
+# B-23：pyqtgraph 0.14.x 的 LabelItem 在属性被清理后仍可能被 Qt 回调 sizeHint，
+# 装上缺属性兜底，避免收尾阶段往 stderr 刷 AttributeError。
+install_labelitem_sizehint_guard()
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
