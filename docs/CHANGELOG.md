@@ -20,7 +20,7 @@ B-01 / B-05 两项体验缺口收进版本历史。按用户决策**不挂 GitHu
   因幂等停止可能无事件而不登记。参数 / 阶跃面板给三段式提示，API 504 同口径。
 - **吞 ACK 故障注入**：内置模拟器故障面板新增第四根滑杆，只吞 `PID_ACK` /
   `STEP_EVENT`、遥测照常，用来离线复现“设备不回确认”。提交 `7c50d50`；
-  `pc/tests/test_command_ack.py` 10 例 + GUI 端到端；PC 全量 994 passed / 6 skipped /
+  `pc/tests/test_command_ack.py` 11 例 + GUI 端到端；PC 全量 995 passed / 6 skipped /
   52 subtests（rc=0）。
 
 ### Changed（补丁重打包，2026-11-17，卡76）
