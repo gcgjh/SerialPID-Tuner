@@ -35,9 +35,13 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 
 from ..comm import (
+    ACK_TIMEOUT_DEFAULT_S,
+    ACK_TIMEOUT_MAX_S,
+    ACK_TIMEOUT_MIN_S,
     DROP_CLOSED,
     RECONNECT_MAX_ATTEMPTS,
     brief_disconnect,
+    clamp_ack_timeout,
     describe_disconnect_message,
     reconnect_delay,
 )
@@ -46,6 +50,7 @@ from ..config import DEFAULT_HTTP_API, load_config, save_config
 from ..frame_log import ParseErrorLogger, UnknownFrameLogger
 from ..messages import (
     EMPTY_PORT_TEXT,
+    ack_timeout_message,
     empty_port_message,
     explain_serial_error,
     join_names,
@@ -103,6 +108,8 @@ LOG_MIN_LINES = 8
 DEFAULT_HEARTBEAT_INTERVAL_S = 0.0
 #: 连续多少次 PING 没等到 PONG 才判链路失效（且同窗口内没有任何遥测）
 DEFAULT_HEARTBEAT_MAX_MISSED = 3
+#: 命令级等待默认（card77）：低速链路可在链路设置里放到 5 s
+DEFAULT_ACK_TIMEOUT_S = ACK_TIMEOUT_DEFAULT_S
 #: 心跳判死窗口之外再留 1 秒，作为"彻底静默"的兜底
 HEARTBEAT_IDLE_MARGIN_S = 1.0
 #: 帧日志环形缓冲容量（帧）
@@ -117,6 +124,7 @@ DEFAULT_SIM_DEGRADATION = {
     "enabled": False,
     "drop_down": 0.0,
     "bad_crc_down": 0.0,
+    "drop_ack": 0.0,
     "disconnect_after_s": 0.0,
 }
 
@@ -166,6 +174,7 @@ def comm_settings(config: object = None) -> dict:
     interval = DEFAULT_HEARTBEAT_INTERVAL_S
     missed = DEFAULT_HEARTBEAT_MAX_MISSED
     capacity = DEFAULT_TRACE_CAPACITY
+    ack_timeout = DEFAULT_ACK_TIMEOUT_S
     idle_raw = None
     degradation = dict(DEFAULT_SIM_DEGRADATION)
 
@@ -174,6 +183,12 @@ def comm_settings(config: object = None) -> dict:
         interval = _number(section.get("heartbeat_interval_s"), interval, 0.0, 60.0)
         missed = int(_number(section.get("heartbeat_max_missed"), missed, 1.0, 10.0))
         capacity = int(_number(section.get("trace_capacity"), capacity, 100.0, 20000.0))
+        ack_timeout = _number(
+            section.get("ack_timeout_s"),
+            ack_timeout,
+            ACK_TIMEOUT_MIN_S,
+            ACK_TIMEOUT_MAX_S,
+        )
         if "idle_timeout_s" in section:
             idle_raw = section.get("idle_timeout_s")
         raw_deg = section.get("sim_degradation")
@@ -182,6 +197,7 @@ def comm_settings(config: object = None) -> dict:
                 "enabled": bool(raw_deg.get("enabled", False)),
                 "drop_down": _number(raw_deg.get("drop_down"), 0.0, 0.0, 1.0),
                 "bad_crc_down": _number(raw_deg.get("bad_crc_down"), 0.0, 0.0, 1.0),
+                "drop_ack": _number(raw_deg.get("drop_ack"), 0.0, 0.0, 1.0),
                 "disconnect_after_s": _number(
                     raw_deg.get("disconnect_after_s"), 0.0, 0.0, 600.0
                 ),
@@ -199,6 +215,7 @@ def comm_settings(config: object = None) -> dict:
         "heartbeat_max_missed": max(missed, 1),
         "idle_timeout_s": idle,
         "trace_capacity": max(capacity, 100),
+        "ack_timeout_s": clamp_ack_timeout(ack_timeout),
         "sim_degradation": degradation,
     }
 
@@ -372,6 +389,7 @@ class MainWindow(QMainWindow):
             heartbeat_max_missed=int(self._comm_settings["heartbeat_max_missed"]),
             idle_timeout=float(self._comm_settings["idle_timeout_s"]),
             trace_capacity=int(self._comm_settings["trace_capacity"]),
+            ack_timeout=float(self._comm_settings["ack_timeout_s"]),
         )
         self._buffer = TelemetryBuffer()
 
@@ -407,6 +425,7 @@ class MainWindow(QMainWindow):
         self._fault.set_params(
             drop_pct=float(self._comm_degradation.get("drop_down", 0.0)) * 100.0,
             bad_pct=float(self._comm_degradation.get("bad_crc_down", 0.0)) * 100.0,
+            ack_pct=float(self._comm_degradation.get("drop_ack", 0.0)) * 100.0,
             cut_s=float(self._comm_degradation.get("disconnect_after_s", 0.0)),
             emit=False,
         )
@@ -651,7 +670,11 @@ class MainWindow(QMainWindow):
     def _start_api(self, port: int, token: str) -> bool:
         """启动 API 并刷新顶部小字；失败只落日志，不影响界面主流程。"""
         try:
-            actual = self._api.start(port, token)
+            actual = self._api.start(
+                port,
+                token,
+                write_timeout=float(self._comm_settings["ack_timeout_s"]),
+            )
         except Exception as exc:  # noqa: BLE001 - 端口占用 / 权限问题不能拖垮启动
             self._api_port = 0
             self._api_label.hide()
@@ -849,6 +872,7 @@ class MainWindow(QMainWindow):
         self._worker.frameReceived.connect(self._on_frame)
         self._worker.connectionChanged.connect(self._on_connection)
         self._worker.errorOccurred.connect(self._on_worker_error)
+        self._worker.pendingAckTimeout.connect(self._on_pending_ack_timeout)
         self._zn.applied.connect(self._on_zn_applied)
         self._sim.paramsChanged.connect(self._on_sim_params)
         self._sim.presetChanged.connect(self._on_sim_preset)
@@ -866,6 +890,18 @@ class MainWindow(QMainWindow):
         self._stats_timer.start()
         self._reconnect_timer.timeout.connect(self._attempt_reconnect)
         self._auto_reconnect.toggled.connect(self._on_auto_reconnect_toggled)
+
+    def _on_pending_ack_timeout(self, command: str, waited_ms: int) -> None:
+        """命令级等待超时（card77）：日志三段式 + 状态栏 + 对应面板提示。"""
+        message = ack_timeout_message(command, waited_ms)
+        self._log.log(message.as_block())
+        self.statusBar().showMessage(message.as_line(), 8000)
+        if command == "PID_SET":
+            self._param.show_ack_timeout(command, waited_ms)
+        elif command == "SP_SET":
+            self._param.show_ack_timeout(command, waited_ms)
+        elif command == "STEP_START":
+            self._step.show_ack_timeout(command, waited_ms)
 
     def _on_worker_error(self, msg: str) -> None:
         self._last_open_error = msg
@@ -1196,9 +1232,11 @@ class MainWindow(QMainWindow):
         dialog = LinkSettingsDialog(
             heartbeat_interval=float(self._comm_settings["heartbeat_interval_s"]),
             heartbeat_max_missed=int(self._comm_settings["heartbeat_max_missed"]),
+            ack_timeout=float(self._comm_settings["ack_timeout_s"]),
             parent=self,
         )
         dialog.heartbeatChanged.connect(self._on_heartbeat_changed)
+        dialog.ackTimeoutChanged.connect(self._on_ack_timeout_changed)
         dialog.statsReset.connect(self._on_stats_reset)
         self._link_settings_dialog = dialog
         return dialog
@@ -1225,6 +1263,18 @@ class MainWindow(QMainWindow):
         self._persist_comm_settings()
         self._refresh_link_status()
 
+    def _on_ack_timeout_changed(self, seconds: float) -> None:
+        """命令级等待秒数改了：通信核心与 API 504 口径同时切换，不重发任何帧。"""
+        value = self._worker.set_ack_timeout(seconds)
+        self._comm_settings["ack_timeout_s"] = value
+        self._api.set_write_timeout(value)
+        self._log.log(
+            f"命令确认超时已改为 {value:g} s："
+            "超时只报“结果未知”，不会自动重发"
+        )
+        self._persist_comm_settings()
+        self._refresh_link_status()
+
     def _on_stats_reset(self) -> None:
         self._worker.reset_stats()
         self._log.log(
@@ -1238,6 +1288,7 @@ class MainWindow(QMainWindow):
             "enabled": bool(getattr(config, "enabled", False)),
             "drop_down": min(max(float(getattr(config, "drop_down", 0.0)), 0.0), 1.0),
             "bad_crc_down": min(max(float(getattr(config, "bad_crc_down", 0.0)), 0.0), 1.0),
+            "drop_ack": min(max(float(getattr(config, "drop_ack", 0.0)), 0.0), 1.0),
             "disconnect_after_s": max(
                 float(getattr(config, "disconnect_after_s", 0.0)), 0.0
             ),
@@ -1264,6 +1315,7 @@ class MainWindow(QMainWindow):
                     enabled=bool(values.get("enabled", False)),
                     drop_down=float(values.get("drop_down", 0.0)),
                     bad_crc_down=float(values.get("bad_crc_down", 0.0)),
+                    drop_ack=float(values.get("drop_ack", 0.0)),
                     disconnect_after_s=float(values.get("disconnect_after_s", 0.0)),
                 )
             )
@@ -1289,6 +1341,7 @@ class MainWindow(QMainWindow):
                 "heartbeat_interval_s": float(self._comm_settings["heartbeat_interval_s"]),
                 "heartbeat_max_missed": int(self._comm_settings["heartbeat_max_missed"]),
                 "trace_capacity": int(self._comm_settings["trace_capacity"]),
+                "ack_timeout_s": float(self._comm_settings["ack_timeout_s"]),
                 "sim_degradation": dict(self._comm_degradation),
             })
             comm.pop("idle_timeout_s", None)
@@ -1481,6 +1534,7 @@ class MainWindow(QMainWindow):
                     enabled=bool(self._comm_degradation.get("enabled", False)),
                     drop_down=float(self._comm_degradation.get("drop_down", 0.0)),
                     bad_crc_down=float(self._comm_degradation.get("bad_crc_down", 0.0)),
+                    drop_ack=float(self._comm_degradation.get("drop_ack", 0.0)),
                     disconnect_after_s=float(
                         self._comm_degradation.get("disconnect_after_s", 0.0)
                     ),

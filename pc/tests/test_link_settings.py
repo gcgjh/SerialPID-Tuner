@@ -140,6 +140,40 @@ def test_dialog_defaults_reflect_config(win):
     # 关掉时置灰但保留一个可用的间隔（再打开不用重填）
     assert dialog.interval_spin.isEnabled() is False
     assert dialog.interval_spin.value() == pytest.approx(1.0)
+    assert dialog.ack_timeout_value() == pytest.approx(2.0)
+
+
+def test_ack_timeout_applies_without_reconnect_and_is_persisted(win):
+    """card77：链路设置里改确认超时，立刻作用到通信核心与 API 口径。"""
+    dialog = win.build_link_settings_dialog()
+    dialog.ack_timeout_spin.setValue(5.0)
+    assert win._worker.ack_timeout == pytest.approx(5.0)
+    assert win._api._write_timeout == pytest.approx(5.0)
+    cfg = json.loads(open(win._tmp_config, encoding="utf-8").read())
+    assert cfg["comm"]["ack_timeout_s"] == pytest.approx(5.0)
+    assert "不会自动重发" in _log_text(win)
+
+
+def test_ack_timeout_config_is_clamped_and_degradation_reads_drop_ack(monkeypatch, tmp_path):
+    import serialpid.gui.main_window as mw
+
+    monkeypatch.setenv("SERIALPID_CONFIG", str(tmp_path / "config.json"))
+    defaults = mw.comm_settings(None)
+    assert defaults["ack_timeout_s"] == pytest.approx(2.0)
+    assert defaults["sim_degradation"]["drop_ack"] == 0.0
+
+    bad = mw.comm_settings({"comm": {"ack_timeout_s": 0.0}})
+    assert bad["ack_timeout_s"] == pytest.approx(2.0), "低于下限回默认，不能夹成 0.5 偷偷生效"
+    good = mw.comm_settings(
+        {
+            "comm": {
+                "ack_timeout_s": 5.0,
+                "sim_degradation": {"enabled": True, "drop_ack": 1.0},
+            }
+        }
+    )
+    assert good["ack_timeout_s"] == pytest.approx(5.0)
+    assert good["sim_degradation"]["drop_ack"] == pytest.approx(1.0)
 
 
 def test_enabling_heartbeat_applies_without_reconnect(win):

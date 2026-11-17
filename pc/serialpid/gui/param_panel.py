@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import load_config, default_config_path
-from ..messages import preset_error_message
+from ..messages import ack_timeout_message, preset_error_message
 from ..preset_manager import (
     NAME_MAX_LEN,
     NOTE_MAX_LEN,
@@ -547,3 +547,12 @@ class ParamPanel(QWidget):
         else:
             self._ack_label.setText("ACK 拒绝：参数越界")
             self._ack_label.setStyleSheet("color: #e74c3c;")
+
+    def show_ack_timeout(self, command: str, waited_ms: int) -> None:
+        """命令级等待超时（card77）：一句话说明“已发出、结果未知”，完整版进 tooltip。"""
+        message = ack_timeout_message(command, waited_ms)
+        self._ack_label.setText(
+            f"未收到确认：{message.phenomenon}；{message.next_step}"
+        )
+        self._ack_label.setStyleSheet("color: #e67e22;")
+        self._ack_label.setToolTip(message.as_block())

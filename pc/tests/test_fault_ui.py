@@ -89,7 +89,12 @@ def test_fault_panel_exists_and_defaults_to_zero(win):
     import serialpid.gui.fault_panel as fp
 
     assert isinstance(win._fault, fp.FaultPanel)
-    assert win._fault.params() == {"drop_pct": 0.0, "bad_pct": 0.0, "cut_s": 0.0}
+    assert win._fault.params() == {
+        "drop_pct": 0.0,
+        "bad_pct": 0.0,
+        "ack_pct": 0.0,
+        "cut_s": 0.0,
+    }
     assert win._fault.is_expanded() is False
     assert "全零" in win._fault.state_text()
     assert win._comm_degradation["enabled"] is False
@@ -211,3 +216,27 @@ def test_replay_missing_file_does_not_crash(win, tmp_path):
     assert win.replay_from_file(str(tmp_path / "nope.jsonl")) is False
     assert win._frame_log_dialog is not None
     assert "读取失败" in win._frame_log_dialog.detail_text()
+
+
+# ---------------------------------------------------------------- 吞 ACK 端到端
+
+
+def test_swallowed_ack_surfaces_command_timeout_in_gui(win):
+    """card77：滑杆拉满后设备不回 PID_ACK，界面必须报命令级超时而不是装没事。"""
+    from serialpid.protocol import PacketType, pack_pid_set
+
+    _connect_sim(win)
+    assert _pump_until(lambda: win._worker.connected, timeout=2.0)
+    win._worker.set_ack_timeout(0.5)
+    win._fault.set_params(ack_pct=100)
+    _pump(0.2)
+    assert win._sim_degraded.config.drop_ack == pytest.approx(1.0)
+    win._worker.send(PacketType.PID_SET, pack_pid_set(1.0, 2.0, 3.0, 4.0))
+    assert _pump_until(
+        lambda: "未收到确认" in win._param._ack_label.text(), timeout=3.0
+    ), "吞掉 ACK 后必须出现命令级超时提示"
+    assert win._param._ack_label.text()
+    assert "程序不会自动重发" in win._param._ack_label.toolTip()
+    assert win._sim_degraded.counters.ack_swallowed >= 1
+    # 遥测没有一起断：曲线仍在走，证明只吞了确认帧
+    assert win._worker.connected is True

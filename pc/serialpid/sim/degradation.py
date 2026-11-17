@@ -1,4 +1,4 @@
-"""链路劣化层：把"正常"的仿真通道包一层，按需注入五类现场故障。
+"""链路劣化层：把"正常"的仿真通道包一层，按需注入各类现场故障。
 
 卡27 的出发点：仿真器能跑不等于能验。现在它只跑理想工况——不丢帧、不坏帧、
 不断线，而这三件事恰恰是现场最常见的。本层放在**引擎与传输之间**：
@@ -23,12 +23,16 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
+from ..protocol import PacketType
 from ..transport import Transport, TransportError
-from .frames import corrupt_crc, is_frame, make_noise, split_frames
+from .frames import corrupt_crc, frame_type, is_frame, make_noise, split_frames
 from .transport import SimTransport
 
 #: 泵线程（延迟/噪声/断线检查）的调度粒度
 PUMP_INTERVAL_S = 0.005
+
+#: “吞 ACK”只针对命令确认帧；遥测/PONG 不动，否则分不清是固件不回还是链路全断。
+_ACK_TARGETS = {PacketType.PID_ACK, PacketType.STEP_EVENT}
 
 
 @dataclass
@@ -40,6 +44,7 @@ class LinkConfig:
     drop_down: float = 0.0          # 下行（引擎→上位机）每帧丢弃概率
     bad_crc_up: float = 0.0         # 上行伪造坏 CRC 概率
     bad_crc_down: float = 0.0       # 下行伪造坏 CRC 概率
+    drop_ack: float = 0.0           # 下行吞掉 PID_ACK / STEP_EVENT 的概率（模拟固件不回确认）
     delay_ms: float = 0.0           # 下行固定延迟（毫秒）
     jitter_ms: float = 0.0          # 下行延迟抖动（±，均匀分布）
     disconnect_after_s: float = 0.0  # 打开后多少秒强制断线；0 = 不断
@@ -61,6 +66,7 @@ class LinkConfig:
             drop_down=prob(self.drop_down),
             bad_crc_up=prob(self.bad_crc_up),
             bad_crc_down=prob(self.bad_crc_down),
+            drop_ack=prob(self.drop_ack),
             delay_ms=nonneg(self.delay_ms),
             jitter_ms=nonneg(self.jitter_ms),
             disconnect_after_s=nonneg(self.disconnect_after_s),
@@ -74,6 +80,7 @@ class LinkConfig:
         return self.enabled and (
             self.drop_up > 0 or self.drop_down > 0
             or self.bad_crc_up > 0 or self.bad_crc_down > 0
+            or self.drop_ack > 0
             or self.delay_ms > 0 or self.jitter_ms > 0
             or self.disconnect_after_s > 0 or self.noise_period_s > 0
         )
@@ -87,6 +94,8 @@ class LinkConfig:
             parts.append(f"丢帧 上行{self.drop_up:.0%}/下行{self.drop_down:.0%}")
         if self.bad_crc_up or self.bad_crc_down:
             parts.append(f"坏CRC 上行{self.bad_crc_up:.0%}/下行{self.bad_crc_down:.0%}")
+        if self.drop_ack:
+            parts.append(f"吞ACK/事件 {self.drop_ack:.0%}")
         if self.delay_ms or self.jitter_ms:
             parts.append(f"延迟 {self.delay_ms:.0f}±{self.jitter_ms:.0f} ms")
         if self.disconnect_after_s:
@@ -106,6 +115,7 @@ class FaultStats:
     dropped_down: int = 0
     bad_crc_up: int = 0
     bad_crc_down: int = 0
+    ack_swallowed: int = 0
     delayed: int = 0
     noise_bytes: int = 0
     forced_close: int = 0
@@ -119,6 +129,7 @@ class FaultStats:
             "dropped_down": self.dropped_down,
             "bad_crc_up": self.bad_crc_up,
             "bad_crc_down": self.bad_crc_down,
+            "ack_swallowed": self.ack_swallowed,
             "delayed": self.delayed,
             "noise_bytes": self.noise_bytes,
             "forced_close": self.forced_close,
@@ -253,6 +264,13 @@ class DegradedTransport(Transport):
                     if self._rng.random() < self._config.bad_crc_down:
                         chunk = corrupt_crc(chunk)
                         self.counters.bad_crc_down += 1
+                    if (
+                        self._config.drop_ack > 0
+                        and frame_type(chunk) in _ACK_TARGETS
+                        and self._rng.random() < self._config.drop_ack
+                    ):
+                        self.counters.ack_swallowed += 1
+                        continue
                 due = self._due_time(chunk)
             if due <= self._clock():
                 delivered = self.inner.emit(chunk) or delivered

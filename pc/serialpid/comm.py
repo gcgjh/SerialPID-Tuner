@@ -28,15 +28,27 @@ Qt 适配层在 GUI 侧把回调转成信号；本模块不依赖 PySide6，可�
 
 from __future__ import annotations
 
+import math
 import queue
 import threading
 import time
 from collections import deque
-from typing import Callable, Deque, Dict, Optional, Tuple
+from dataclasses import dataclass
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from .frame_trace import DIR_RX, DIR_TX, FrameTrace
 from .link_stats import LinkStats
-from .protocol import FrameDecoder, PacketType, encode
+from .protocol import (
+    FrameDecoder,
+    PacketType,
+    StepPhase,
+    encode,
+    unpack_pid_ack,
+    unpack_pid_set,
+    unpack_sp_set,
+    unpack_step_event,
+    unpack_telemetry,
+)
 from .transport import (
     PeerClosed,
     SerialTransport,
@@ -109,6 +121,46 @@ HEARTBEAT_MAX_MISSED_MAX = 10
 IDLE_TIMEOUT_NO_HEARTBEAT_S = 1.0
 #: 心跳判死窗口在「间隔 × 次数」之外再留的余量，保证心跳先给出可解释的原因
 HEARTBEAT_IDLE_MARGIN_S = 1.0
+
+#: 命令级等待（card77）：默认 2 s；低速链路可放宽，范围与界面输入一致。
+ACK_TIMEOUT_DEFAULT_S = 2.0
+ACK_TIMEOUT_MIN_S = 0.5
+ACK_TIMEOUT_MAX_S = 10.0
+
+#: 需要确认的命令 -> (期望的响应帧类型, 确认口径)。
+#: PID_SET 走独立 PID_ACK；SP_SET 没有独立 ACK，靠 TELEMETRY 的 SP 回显；
+#: STEP_START 走 STEP_EVENT 事件流。STEP_STOP 在“本来就没在跑阶跃”时固件
+#: 静默返回、不产生事件，若也挂等待器会把正常幂等操作误报成超时，故不登记。
+COMMAND_EXPECTATIONS: Dict[int, Tuple[int, str]] = {
+    PacketType.PID_SET: (PacketType.PID_ACK, "pid_ack"),
+    PacketType.SP_SET: (PacketType.TELEMETRY, "sp_echo"),
+    PacketType.STEP_START: (PacketType.STEP_EVENT, "step_running"),
+}
+
+#: 浮点回显比较容差：命令与回显都按 f32 传输，给一点数值余量即可。
+ACK_FLOAT_TOL = 1e-4
+
+
+def clamp_ack_timeout(seconds: float) -> float:
+    """命令级等待秒数夹到 [0.5, 10]；非法值回默认 2 s。"""
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError):
+        return ACK_TIMEOUT_DEFAULT_S
+    if value != value or value <= 0.0:  # NaN / 非正数
+        return ACK_TIMEOUT_DEFAULT_S
+    return min(max(value, ACK_TIMEOUT_MIN_S), ACK_TIMEOUT_MAX_S)
+
+
+@dataclass(frozen=True)
+class PendingCommand:
+    """一条已发出、正在等确认的命令（短生命周期，收到确认/超时即删除）。"""
+
+    command: int
+    expect: int
+    kind: str
+    sent_at: float
+    target: Optional[Tuple[float, ...]] = None
 
 
 def clamp_heartbeat(interval_s: float, max_missed: int) -> Tuple[float, int]:
@@ -256,10 +308,13 @@ class CommCore:
         heartbeat_max_missed: int = 3,
         stats: Optional[LinkStats] = None,
         trace: Optional[FrameTrace] = None,
+        ack_timeout: float = ACK_TIMEOUT_DEFAULT_S,
+        on_ack_timeout: Optional[Callback] = None,
     ) -> None:
         self._on_frame = on_frame or (lambda t, p: None)
         self._on_connect = on_connect or (lambda ok, detail: None)
         self._on_error = on_error or (lambda msg: None)
+        self._on_ack_timeout = on_ack_timeout or (lambda t, ms: None)
         # 心跳参数可在运行期改（界面开关），所以不能只在构造时算一次：
         # 一把小锁保护这三个值，接收线程每轮取一次快照，改完下一轮即生效。
         self._settings_lock = threading.Lock()
@@ -281,6 +336,12 @@ class CommCore:
         self._out: "queue.Queue[bytes]" = queue.Queue()
         self._connected = False
         self._last_rx = 0.0
+
+        #: 命令级等待器（card77）：按命令类型分队列，支持同一命令连续下发；
+        #: 只保存“已入队、还没收到确认”的短生命周期记录，确认/超时即删。
+        self._pending_lock = threading.Lock()
+        self._pending: Dict[int, Deque[PendingCommand]] = {}
+        self._ack_timeout = clamp_ack_timeout(ack_timeout)
 
     # ---- 对外接口 ----
 
@@ -317,6 +378,7 @@ class CommCore:
         self._stop = stop
         self.stats.reset()
         self.trace.reset()
+        self._clear_pending()
         with self._lock:
             self._transport = tr
             self._connected = True
@@ -347,13 +409,20 @@ class CommCore:
                 self._transport = None
             was_connected = self._connected
             self._connected = False
+        self._clear_pending()
 
         if was_connected:
             self._on_connect(False, DROP_CLOSED)
 
     def send(self, pkt_type: int, payload: bytes = b"") -> None:
-        """线程安全入队；实际写由接收线程完成。"""
+        """线程安全入队；实际写由接收线程完成。
+
+        需要确认的命令（PID_SET / SP_SET / STEP_START）在**确认已连接**时登记
+        一条等待器；未连接时不登记，避免把“没发出去”误报成“设备不回 ACK”。
+        """
         raw = encode(pkt_type, payload)
+        if self.connected and pkt_type in COMMAND_EXPECTATIONS:
+            self._register_pending(pkt_type, payload)
         self._out.put(raw)
         self.stats.note_tx(len(raw))
         self.trace.append(DIR_TX, pkt_type, payload)
@@ -377,6 +446,18 @@ class CommCore:
     def idle_timeout(self) -> float:
         with self._settings_lock:
             return self._idle_timeout
+
+    @property
+    def ack_timeout(self) -> float:
+        with self._settings_lock:
+            return self._ack_timeout
+
+    def set_ack_timeout(self, seconds: float) -> float:
+        """运行期改命令级等待秒数；只影响在途/后续命令，不重发任何帧。"""
+        value = clamp_ack_timeout(seconds)
+        with self._settings_lock:
+            self._ack_timeout = value
+        return value
 
     def set_heartbeat(
         self,
@@ -460,6 +541,10 @@ class CommCore:
         try:
             while not stop.is_set():
                 now = time.monotonic()
+
+                # 命令级等待器：每轮查一次到点未确认的命令，
+                # 回调只报告“为什么结果未知”，不自动重发。
+                self._check_ack_timeouts()
 
                 # ---- 参数可能在运行期被界面改过：每轮取一次快照 ----
                 live_interval, live_missed, live_idle = self._settings()
@@ -570,6 +655,96 @@ class CommCore:
                     self._transport = None
                     self._connected = False
 
+    def _register_pending(self, pkt_type: int, payload: bytes) -> None:
+        """登记一条命令级等待；解析不出目标值时仍登记（只按类型确认）。"""
+        spec = COMMAND_EXPECTATIONS.get(pkt_type)
+        if spec is None:
+            return
+        expect, kind = spec
+        target: Optional[Tuple[float, ...]] = None
+        try:
+            if kind == "pid_ack":
+                target = unpack_pid_set(payload)
+            elif kind == "sp_echo":
+                target = (unpack_sp_set(payload),)
+        except (TypeError, ValueError):
+            target = None
+        entry = PendingCommand(
+            command=pkt_type,
+            expect=expect,
+            kind=kind,
+            sent_at=time.monotonic(),
+            target=target,
+        )
+        with self._pending_lock:
+            self._pending.setdefault(pkt_type, deque()).append(entry)
+
+    def _clear_pending(self) -> None:
+        with self._pending_lock:
+            self._pending.clear()
+
+    @staticmethod
+    def _is_same_float(a: float, b: float) -> bool:
+        return math.isclose(float(a), float(b), rel_tol=1e-6, abs_tol=ACK_FLOAT_TOL)
+
+    def _matches(self, entry: PendingCommand, response: int, payload: bytes) -> bool:
+        """响应帧是否结清这条等待；解析失败按“不匹配”处理，不吞异常。"""
+        if response != entry.expect:
+            return False
+        try:
+            if entry.kind == "pid_ack":
+                unpack_pid_ack(payload)  # 只为校验载荷完整；接受/拒绝都算“设备已回应”
+                return True
+            if entry.kind == "sp_echo":
+                _t_ms, sp, _pv, _out, _err = unpack_telemetry(payload)
+                if entry.target is None:
+                    return True
+                return self._is_same_float(sp, entry.target[0])
+            if entry.kind == "step_running":
+                phase, _t_ms = unpack_step_event(payload)
+                return int(phase) == int(StepPhase.RUNNING)
+        except (TypeError, ValueError):
+            return False
+        return False
+
+    def _note_response(self, response: int, payload: bytes) -> None:
+        """收到一帧：若匹配在途命令就把它从等待表删掉（不重发、不重复结清）。"""
+        with self._pending_lock:
+            for command in list(self._pending):
+                pending = self._pending.get(command)
+                if not pending:
+                    continue
+                for index, entry in enumerate(pending):
+                    if self._matches(entry, response, payload):
+                        del pending[index]
+                        if not pending:
+                            self._pending.pop(command, None)
+                        break
+
+    def _check_ack_timeouts(self) -> None:
+        """接收线程每轮检查一次；超时即删并回调，**绝不自动重发**。"""
+        timeout = self.ack_timeout
+        now = time.monotonic()
+        expired: List[Tuple[PendingCommand, int]] = []
+        with self._pending_lock:
+            for command in list(self._pending):
+                pending = self._pending.get(command)
+                if not pending:
+                    continue
+                keep: Deque[PendingCommand] = deque()
+                for entry in pending:
+                    waited = now - entry.sent_at
+                    if waited >= timeout:
+                        expired.append((entry, int(waited * 1000.0)))
+                    else:
+                        keep.append(entry)
+                if keep:
+                    self._pending[command] = keep
+                else:
+                    self._pending.pop(command, None)
+        for entry, waited_ms in expired:
+            self._on_ack_timeout(entry.command, waited_ms)
+
     def _handle_frame(self, frame) -> bool:
         """接收线程内的单帧处理：统计、帧日志、心跳账本，最后交给上层。
 
@@ -577,6 +752,7 @@ class CommCore:
         """
         self.stats.note_rx(len(frame.payload) + 10)
         self.trace.append(DIR_RX, frame.type, frame.payload)
+        self._note_response(frame.type, frame.payload)
         is_pong = frame.type == PacketType.PONG
         if is_pong:
             self.stats.note_pong()
@@ -607,4 +783,5 @@ class CommCore:
             if not self._connected:
                 return
             self._connected = False
+        self._clear_pending()
         self._on_connect(False, reason)

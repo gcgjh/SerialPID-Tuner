@@ -153,6 +153,11 @@ class ApiBridge(QObject):
         """端口顺延说明（8321 被占时由服务端填），供启动日志使用。"""
         return getattr(self._server, "port_note", "") if self._server is not None else ""
 
+    def set_write_timeout(self, seconds: float) -> float:
+        """命令级等待改档时同步 API 504 口径；只影响后续请求，不重发。"""
+        self._write_timeout = max(float(seconds), 0.1)
+        return self._write_timeout
+
     def start(
         self,
         port: int,
@@ -775,6 +780,7 @@ class ApiBridge(QObject):
                 "error": "ack_timeout",
                 "message": message,
                 "hint": "等待超时不等于失败：帧可能还在路上，结果未知。"
+                "命令级等待器给出的细节是“已下发、未收到确认”，同样不会自动重发；"
                 "请查 GET /api/status 再决定是否重发",
             },
         )

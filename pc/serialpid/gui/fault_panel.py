@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""故障注入面板（card33）：把仿真链路的劣化做成三个滑杆。
+"""故障注入面板（card33 / card77）：把仿真链路的劣化做成四个滑杆。
 
 为什么只做"下行（设备→上位机）"：用户能看见的异常（曲线断点、坏帧红字、
 突然掉线）都来自下行。上行命令也一起丢会让人以为"参数没生效"，分不清是
 链路坏还是固件不干活，所以这里只坏下行。
 
-三个滑杆**默认全零**（硬要求）：``LinkConfig.enabled`` 为假、泵线程不启动、
+四个滑杆**默认全零**（硬要求）：``LinkConfig.enabled`` 为假、泵线程不启动、
 字节流原样直通，正常演示路径零开销。"恢复零注入"一键回到直通。
 """
 
@@ -29,9 +29,10 @@ from .theme import COLORS
 
 _HINT_STYLE = f"color: {COLORS['muted']}; font-size: 11px;"
 
-#: 三个滑杆的取值范围（百分比 / 秒）
+#: 四个滑杆的取值范围（百分比 / 秒）
 DROP_MAX_PCT = 50
 BAD_MAX_PCT = 30
+ACK_MAX_PCT = 100
 CUT_MAX_S = 60
 
 
@@ -75,15 +76,19 @@ class FaultPanel(QWidget):
         self._bad, self._bad_value, self._bad_row = self._make_row(
             "坏帧率（CRC 损坏）", 0, BAD_MAX_PCT, "%"
         )
+        self._ack, self._ack_value, self._ack_row = self._make_row(
+            "吞 ACK / 事件（设备不回确认）", 0, ACK_MAX_PCT, "%"
+        )
         self._cut, self._cut_value, self._cut_row = self._make_row(
             "N 秒后强制断线（0 = 不断）", 0, CUT_MAX_S, " s"
         )
-        for row in (self._drop_row, self._bad_row, self._cut_row):
+        for row in (self._drop_row, self._bad_row, self._ack_row, self._cut_row):
             body.addLayout(row)
 
         note = QLabel(
-            "三个滑杆默认全零 = 直通。拉开后立刻生效：丢帧会在曲线上留空档、"
-            "坏帧会让状态栏出现坏帧计数与中文提示，断线到点后通信直接结束。"
+            "四个滑杆默认全零 = 直通。丢帧会在曲线上留空档、坏帧会让状态栏出现"
+            "坏帧计数与中文提示；吞 ACK 只盯 PID_ACK / STEP_EVENT，遥测照常上报，"
+            "用来复现“命令发出去了、设备没确认”的命令级超时。"
         )
         note.setWordWrap(True)
         note.setStyleSheet(_HINT_STYLE)
@@ -145,6 +150,7 @@ class FaultPanel(QWidget):
     def _refresh_state(self) -> None:
         self._drop_value.setText(f"{self._drop.value()}%")
         self._bad_value.setText(f"{self._bad.value()}%")
+        self._ack_value.setText(f"{self._ack.value()}%")
         self._cut_value.setText(f"{self._cut.value()} s")
         config = self.config()
         if not config.enabled:
@@ -153,10 +159,10 @@ class FaultPanel(QWidget):
             self._state.setText(f"当前：{config.describe()}")
 
     def reset(self) -> None:
-        """一键回到直通（三个滑杆归零）。"""
+        """一键回到直通（四个滑杆归零）。"""
         self._emitting = True
         try:
-            for slider in (self._drop, self._bad, self._cut):
+            for slider in (self._drop, self._bad, self._ack, self._cut):
                 slider.setValue(0)
         finally:
             self._emitting = False
@@ -166,14 +172,16 @@ class FaultPanel(QWidget):
     # ---- 对外接口 ---------------------------------------------------------
 
     def config(self) -> LinkConfig:
-        """当前三滑杆折算成劣化参数（只有非零时才 ``enabled``）。"""
+        """当前四滑杆折算成劣化参数（只有非零时才 ``enabled``）。"""
         drop = self._drop.value() / 100.0
         bad = self._bad.value() / 100.0
+        ack = self._ack.value() / 100.0
         cut = float(self._cut.value())
         return LinkConfig(
-            enabled=bool(drop or bad or cut),
+            enabled=bool(drop or bad or ack or cut),
             drop_down=drop,
             bad_crc_down=bad,
+            drop_ack=ack,
             disconnect_after_s=cut,
         )
 
@@ -182,6 +190,7 @@ class FaultPanel(QWidget):
         return {
             "drop_pct": float(self._drop.value()),
             "bad_pct": float(self._bad.value()),
+            "ack_pct": float(self._ack.value()),
             "cut_s": float(self._cut.value()),
         }
 
@@ -189,6 +198,7 @@ class FaultPanel(QWidget):
         self,
         drop_pct: float = 0.0,
         bad_pct: float = 0.0,
+        ack_pct: float = 0.0,
         cut_s: float = 0.0,
         *,
         emit: bool = True,
@@ -197,6 +207,7 @@ class FaultPanel(QWidget):
         try:
             self._drop.setValue(int(round(drop_pct)))
             self._bad.setValue(int(round(bad_pct)))
+            self._ack.setValue(int(round(ack_pct)))
             self._cut.setValue(int(round(cut_s)))
         finally:
             self._emitting = False

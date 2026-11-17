@@ -35,6 +35,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..comm import (
+    ACK_TIMEOUT_DEFAULT_S,
+    ACK_TIMEOUT_MAX_S,
+    ACK_TIMEOUT_MIN_S,
     HEARTBEAT_INTERVAL_MAX_S,
     HEARTBEAT_INTERVAL_MIN_S,
     HEARTBEAT_MAX_MISSED_MAX,
@@ -54,6 +57,7 @@ class LinkSettingsDialog(QDialog):
     """
 
     heartbeatChanged = Signal(float, int)
+    ackTimeoutChanged = Signal(float)
     statsReset = Signal()
 
     def __init__(
@@ -61,6 +65,7 @@ class LinkSettingsDialog(QDialog):
         *,
         heartbeat_interval: float = 0.0,
         heartbeat_max_missed: int = 3,
+        ack_timeout: float = ACK_TIMEOUT_DEFAULT_S,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -114,6 +119,33 @@ class LinkSettingsDialog(QDialog):
         heart_group = QGroupBox("心跳")
         heart_group.setLayout(heart_box)
 
+        # ---- 命令确认（card77） ----
+        self.ack_timeout_spin = QDoubleSpinBox()
+        self.ack_timeout_spin.setRange(ACK_TIMEOUT_MIN_S, ACK_TIMEOUT_MAX_S)
+        self.ack_timeout_spin.setDecimals(1)
+        self.ack_timeout_spin.setSingleStep(0.5)
+        self.ack_timeout_spin.setSuffix(" s")
+        self.ack_timeout_spin.setValue(
+            min(max(float(ack_timeout), ACK_TIMEOUT_MIN_S), ACK_TIMEOUT_MAX_S)
+        )
+        self.ack_timeout_spin.setToolTip(
+            "命令发出后等确认的时长（0.5–10 s，默认 2 s）。\n"
+            "PID_SET 等 PID_ACK，SP_SET 等遥测 SP 回显，STEP_START 等 STEP_EVENT；\n"
+            "超时只说“结果未知”，不会自动重发。低速链路可先放宽到 5 s。"
+        )
+        ack_note = QLabel(
+            "超时不会重发命令：设备可能已经执行，只是确认帧晚了或丢了。"
+        )
+        ack_note.setWordWrap(True)
+        ack_note.setStyleSheet("color: #9aa3b2;")
+        ack_form = QFormLayout()
+        ack_form.addRow("确认超时", self.ack_timeout_spin)
+        ack_box = QVBoxLayout()
+        ack_box.addLayout(ack_form)
+        ack_box.addWidget(ack_note)
+        ack_group = QGroupBox("命令确认")
+        ack_group.setLayout(ack_box)
+
         # ---- 统计清零 ----
         self.reset_button = QPushButton("统计清零")
         self.reset_button.setToolTip(
@@ -146,6 +178,7 @@ class LinkSettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(top)
         layout.addWidget(heart_group)
+        layout.addWidget(ack_group)
         layout.addWidget(stats_group)
         layout.addLayout(close_row)
 
@@ -154,6 +187,7 @@ class LinkSettingsDialog(QDialog):
         self.heartbeat_enabled.toggled.connect(self._on_heartbeat_toggled)
         self.interval_spin.valueChanged.connect(self._emit_heartbeat)
         self.missed_spin.valueChanged.connect(self._emit_heartbeat)
+        self.ack_timeout_spin.valueChanged.connect(self._emit_ack_timeout)
         self.reset_button.clicked.connect(self.statsReset.emit)
 
     # ---- 对外 -------------------------------------------------------------
@@ -176,6 +210,19 @@ class LinkSettingsDialog(QDialog):
                 self.interval_spin.setValue(self._last_interval)
             self.missed_spin.setValue(int(max_missed))
             self._sync_enabled()
+        finally:
+            self._loading = False
+
+    def ack_timeout_value(self) -> float:
+        return float(self.ack_timeout_spin.value())
+
+    def set_ack_timeout_value(self, seconds: float) -> None:
+        """外部改值；不触发信号。"""
+        self._loading = True
+        try:
+            self.ack_timeout_spin.setValue(
+                min(max(float(seconds), ACK_TIMEOUT_MIN_S), ACK_TIMEOUT_MAX_S)
+            )
         finally:
             self._loading = False
 
@@ -203,3 +250,8 @@ class LinkSettingsDialog(QDialog):
         if interval > 0.0:
             self._last_interval = interval
         self.heartbeatChanged.emit(interval, missed)
+
+    def _emit_ack_timeout(self, *_args) -> None:
+        if self._loading:
+            return
+        self.ackTimeoutChanged.emit(self.ack_timeout_value())

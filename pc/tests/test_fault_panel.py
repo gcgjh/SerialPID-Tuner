@@ -40,13 +40,19 @@ def _panel():
 
 
 def test_defaults_are_all_zero_and_passthrough() -> None:
-    """三个滑杆默认全零是硬要求：正常演示路径必须零开销直通。"""
+    """四个滑杆默认全零是硬要求：正常演示路径必须零开销直通。"""
     panel = _panel()
-    assert panel.params() == {"drop_pct": 0.0, "bad_pct": 0.0, "cut_s": 0.0}
+    assert panel.params() == {
+        "drop_pct": 0.0,
+        "bad_pct": 0.0,
+        "ack_pct": 0.0,
+        "cut_s": 0.0,
+    }
     config = panel.config()
     assert config.enabled is False
     assert config.drop_down == 0.0
     assert config.bad_crc_down == 0.0
+    assert config.drop_ack == 0.0
     assert config.disconnect_after_s == 0.0
     assert config.active() is False
     assert "全零" in panel.state_text()
@@ -72,6 +78,17 @@ def test_sliders_map_to_downlink_link_config() -> None:
     assert "丢帧" in panel.state_text() and "断线" in panel.state_text()
 
 
+def test_ack_slider_maps_to_swallow_probability() -> None:
+    """card77：吞 ACK 是独立故障，不再靠“全丢下行”混淆命令超时。"""
+    panel = _panel()
+    panel.set_params(ack_pct=100)
+    config = panel.config()
+    assert config.enabled is True
+    assert config.drop_ack == pytest.approx(1.0)
+    assert config.drop_down == 0.0 and config.bad_crc_down == 0.0
+    assert "吞ACK" in panel.state_text()
+
+
 def test_config_signal_carries_link_config() -> None:
     panel = _panel()
     seen = []
@@ -95,7 +112,12 @@ def test_reset_returns_to_passthrough_and_notifies() -> None:
     seen = []
     panel.configChanged.connect(seen.append)
     panel.reset()
-    assert panel.params() == {"drop_pct": 0.0, "bad_pct": 0.0, "cut_s": 0.0}
+    assert panel.params() == {
+        "drop_pct": 0.0,
+        "bad_pct": 0.0,
+        "ack_pct": 0.0,
+        "cut_s": 0.0,
+    }
     assert panel.config().enabled is False
     assert seen and seen[-1].enabled is False
 

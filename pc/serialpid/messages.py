@@ -299,6 +299,38 @@ def preset_error_message(action: str, error: str) -> UserMessage:
 
 
 # ---------------------------------------------------------------------------
+# 命令级等待超时（card77）
+# ---------------------------------------------------------------------------
+
+#: 命令名 -> 用户看得懂的动作名（日志/面板不直接甩协议帧名）
+COMMAND_LABELS = {
+    "PID_SET": "PID 参数",
+    "SP_SET": "设定值 SP",
+    "STEP_START": "阶跃开始",
+    "STEP_STOP": "阶跃停止",
+    "RESET": "软复位",
+}
+
+
+def ack_timeout_message(command: str, waited_ms: int) -> UserMessage:
+    """命令已发出但没等到确认：说清“已下发、结果未知、不要盲目重发”。"""
+    label = COMMAND_LABELS.get(command, command or "该命令")
+    waited_s = max(0.0, float(waited_ms) / 1000.0)
+    return UserMessage(
+        phenomenon=f"{label}已发出，但 {waited_s:.1f} 秒内没有收到设备的确认",
+        cause=(
+            "固件没有回对应的 ACK / 事件，或确认帧在链路上丢了；"
+            "这不等于下发失败，也不能据此断定设备没有执行"
+        ),
+        next_step=(
+            "先看设备是否仍在运行、SP / 曲线有没有变化；确认后再手动重发一次。"
+            "程序不会自动重发，避免重复写入"
+        ),
+        detail=f"command={command or 'UNKNOWN'} waited={waited_ms}ms",
+    )
+
+
+# ---------------------------------------------------------------------------
 # 通用
 # ---------------------------------------------------------------------------
 
@@ -318,9 +350,11 @@ def optional_detail(message: Optional[UserMessage]) -> str:
 
 
 __all__ = [
+    "COMMAND_LABELS",
     "EMPTY_PORT_TEXT",
     "SERIAL_OPEN_RULES",
     "UserMessage",
+    "ack_timeout_message",
     "empty_port_message",
     "explain_serial_error",
     "frame_name",

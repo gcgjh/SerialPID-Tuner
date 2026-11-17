@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..messages import UserMessage
+from ..messages import UserMessage, ack_timeout_message
 from ..model import TelemetrySample
 from ..protocol import PacketType, pack_step_start
 from ..step_test import StepMetrics, analyze_step
@@ -106,6 +106,10 @@ class StepPanel(QWidget):
         self._phase_label = QLabel("空闲")
         self._phase_label.setToolTip("固件回报的阶跃阶段（来自 STEP_EVENT）")
         self._phase_label.setStyleSheet(f"color: {COLORS['muted']}; font-size: 11px;")
+        self._ack_label = QLabel("")
+        self._ack_label.setWordWrap(True)
+        self._ack_label.setStyleSheet(f"color: {COLORS['muted']}; font-size: 11px;")
+        self._ack_label.hide()
 
         # 两个命令按钮各占一份拉伸 = 等宽；阶段状态紧贴同一行末尾
         cmd_row = QHBoxLayout()
@@ -122,6 +126,7 @@ class StepPanel(QWidget):
         cmd_form.addRow("幅值", self._amplitude)
         cmd_form.addRow("保持时长 (ms)", hold_row)
         cmd_form.addRow(cmd_row)
+        cmd_form.addRow(self._ack_label)
 
         # ---- PC 侧指标分析 ----
         self._band = QComboBox()
@@ -212,6 +217,10 @@ class StepPanel(QWidget):
         self._worker.send(PacketType.STEP_STOP)
 
     def show_phase(self, phase: int) -> None:
+        # 收到 STEP_EVENT 就说明命令已被处理：把上一次的超时提示收起，
+        # 避免“已经跑起来了，界面还挂着未确认”的旧状态。
+        self._ack_label.hide()
+        self._ack_label.clear()
         text = PHASE_TEXT.get(phase, f"未知({phase})")
         self._phase_label.setText(text)
         color = {
@@ -220,6 +229,16 @@ class StepPanel(QWidget):
             2: COLORS["ok"],
         }.get(phase, COLORS["muted"])
         self._phase_label.setStyleSheet(f"color: {color}; font-size: 11px;")
+
+    def show_ack_timeout(self, command: str, waited_ms: int) -> None:
+        """STEP 命令等事件超时：一句话 + 完整三段式 tooltip。"""
+        message = ack_timeout_message(command, waited_ms)
+        self._ack_label.setText(
+            f"未收到确认：{message.phenomenon}；{message.next_step}"
+        )
+        self._ack_label.setStyleSheet("color: #e67e22; font-size: 11px;")
+        self._ack_label.setToolTip(message.as_block())
+        self._ack_label.show()
 
     # ---- 分析路径 ----
 
