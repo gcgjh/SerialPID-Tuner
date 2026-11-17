@@ -149,6 +149,19 @@ def test_ack_timeout_is_clamped_and_default_two_seconds():
     assert clamp_ack_timeout(float("nan")) == pytest.approx(2.0)
 
 
+def test_timeout_message_distinguishes_ack_echo_and_event():
+    """“等 ACK”“等遥测回显”“等事件”在文案里必须能分出来，不能一律叫确认。"""
+    from serialpid.messages import ack_timeout_message
+
+    pid = ack_timeout_message("PID_SET", 2000)
+    sp = ack_timeout_message("SP_SET", 2000)
+    step = ack_timeout_message("STEP_START", 2000)
+    assert "PID_ACK" in pid.phenomenon
+    assert "遥测回显" in sp.phenomenon
+    assert "STEP_EVENT" in step.phenomenon
+    assert all("程序不会自动重发" in item.next_step for item in (pid, sp, step))
+
+
 def test_simulator_swallows_ack_without_dropping_telemetry():
     """离线引擎的“吞 ACK”只吞 PID_ACK / STEP_EVENT，遥测照常走。"""
     inner = SimTransport()

@@ -313,14 +313,28 @@ COMMAND_LABELS = {
 
 
 def ack_timeout_message(command: str, waited_ms: int) -> UserMessage:
-    """命令已发出但没等到确认：说清“已下发、结果未知、不要盲目重发”。"""
+    """命令已发出但没等到确认：区分等 ACK、等遥测回显与等事件。"""
     label = COMMAND_LABELS.get(command, command or "该命令")
     waited_s = max(0.0, float(waited_ms) / 1000.0)
+    expected, cause = {
+        "PID_SET": (
+            "PID_ACK",
+            "固件没有回 PID_ACK，或确认帧在链路上丢了；",
+        ),
+        "SP_SET": (
+            "带新 SP 的遥测回显",
+            "固件没有回显新 SP，或回显遥测在链路上丢了；",
+        ),
+        "STEP_START": (
+            "STEP_EVENT（RUNNING）事件",
+            "固件没有进入阶跃，或 STEP_EVENT 在链路上丢了；",
+        ),
+    }.get(command, ("设备的确认", "固件没有回对应的 ACK / 事件，或确认帧在链路上丢了；"))
     return UserMessage(
-        phenomenon=f"{label}已发出，但 {waited_s:.1f} 秒内没有收到设备的确认",
+        phenomenon=f"{label}已发出，但 {waited_s:.1f} 秒内没有收到 {expected}",
         cause=(
-            "固件没有回对应的 ACK / 事件，或确认帧在链路上丢了；"
-            "这不等于下发失败，也不能据此断定设备没有执行"
+            cause
+            + "这不等于下发失败，也不能据此断定设备没有执行"
         ),
         next_step=(
             "先看设备是否仍在运行、SP / 曲线有没有变化；确认后再手动重发一次。"
