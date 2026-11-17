@@ -155,6 +155,7 @@ AI-4 tools/fake_mcu.py 为 AI-2 提供离线闭环（TCP 传输，帧格式与�
 | 2026-11-08 | 卡70 v0.2.4 收口 | ✅ | 版本三处对齐 0.2.4；CHANGELOG 按 Added（稳定 / 实验性）/ Fixed / Known Issues 分级；CASE_STUDY 补辨识章节；PROJECT_STATUS 刷新；本地重打 v0.2.4 exe 并记哈希；不挂 Release、不推 tag |
 | 2026-11-08 | 卡71 B-21 原生 abort 定性与收口 | ✅ | WER 模块+偏移定位 `pyside6.abi3.dll` `0xc0000005` offset `0x183ea` / `ucrtbase.dll` `0xc0000409`，非 winsock；实测 `processEvents()` 不处理 DeferredDelete；新增 `qt_lifecycle.flush_deferred_deletes` + `conftest` 每例收尾 + window/dialog fixture 收口 + `test_qt_lifecycle` 回归；五文件组合连跑 **10/10** 214 passed（`card71-b21-sentinel-final-1..10.log`），安全+辨识 160 passed；BUGS B-21 移入已修复（24），`server.py` 未改一行；完整 AV 栈未取得（VEH 未触发） |
 | 2026-11-08 | 卡75 0.3.0 路线图（草案） | ⏳ | 新建 `docs/ROADMAP.md`：四方向（多对象复制 / 自适应闭环 / 多回路 / 分发）逐项给价值假设、依赖、S/M/L 工作量、风险，附不做清单与共同前置；INDEX / PROJECT_STATUS 已登记；**排序待主人确认**，确认前不作为出卡依据 |
+| 2026-11-17 | 卡76 v0.2.4 补丁收口（3 项遗留提交 + 重打包） | ✅（`git status` 未净，见备注） | 提交 `3dfcd6d`（`bringup.md` §8.5）/ `8d90b8a`（B-21 两份探针）/ `da2d7ac`（发布报告 + CHANGELOG）；干净 worktree @ `8d90b8a` 全量 **968 passed / 10 skipped / 52 subtests / rc=0**（4 例因本机无 host gcc 跳过），B-21 五文件组合补跑 **215 passed**；重打包 55,530,705 B / 2026-11-17 22:24:19 / SHA-256 `1e87cdaa…d90097f`，产物自检 8 通过、冒烟 3 s 存活；卡面“补 B-21 修复”已证伪——`7f91e0c` 只改 `pc/tests` 与文档，旧包真正落后的是 `331e4b6` 的 `/api/model/identify` NaN 兜底；未 push。备注：收口时并行卡仍在提交（HEAD 已到 `1e8ba2f`，B-23 GUI 修复），故“工作区干净”由本卡无法达成，产物对应 `8d90b8a` |
 
 > 实现与早期任务卡文件名的偏差：MCU 实际拆为 `pid_comm` / `pid_calc` / `pid_app`
 > 三模块；打包由 `scripts/build.bat` / `build.sh` 的 PyInstaller 命令行参数完成
