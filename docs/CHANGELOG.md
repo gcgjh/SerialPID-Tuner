@@ -12,6 +12,15 @@
 B-01 / B-05 两项体验缺口收进版本历史。按用户决策**不挂 GitHub Release、不推 tag**；
 只本地重打 `dist/SerialPID-Tuner-v0.2.4.exe`，代码与文档即版本。
 
+### Changed（补丁重打包，2026-11-17，卡76）
+
+- 产物按 HEAD 重打：`master` @ `8d90b8a`、2026-11-17 22:24:19、55,530,705 B、
+  SHA-256 `1e87cdaaa0c26934b16fde5bf3fa15c668f16203e87e261bfd40f63a7d90097f`
+  （`dist/SHA256SUMS.txt` 已同步，报告见 `docs/releases/v0.2.4.md`）。旧包（11-08 18:00）
+  早于 `331e4b6`，缺 `/api/model/identify` 的 NaN→null 兜底，本次产物与源码对齐；
+  B-21 的修复本身是测试基础设施收口（`7f91e0c` 只改 `pc/tests` 与文档），
+  **旧产物不存在 B-21 的行为缺口**——重打的理由是产品代码已变，不是"补 B-21"。
+
 ### Added（稳定能力）
 
 - **瞬态自动检测与截窗（卡62）**：`pc/serialpid/ident/transients.py` 从日常遥测里
