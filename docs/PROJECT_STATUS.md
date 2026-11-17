@@ -20,9 +20,9 @@ B-01 三态与 B-05 曲线显隐 / 事件日志导出进版；按用户决策**�
 
 | 项 | 值 |
 | --- | --- |
-| PC 回归 | v0.2.4 发布快照：**951 passed / 6 skipped / 52 subtests / 退出码 0**（176.19 s，`docs/releases/v0.2.4.md`；干净 worktree，构建时 HEAD `3adbffa`）。卡71 后当前工作区：**971 passed / 6 skipped / 52 subtests / 退出码 0**（161.46 s，`docs/soak/card71-b21-full.log`；含并行任务新增用例） |
+| PC 回归 | v0.2.4 发布快照：**951 passed / 6 skipped / 52 subtests / 退出码 0**（176.19 s，`docs/releases/v0.2.4.md`；干净 worktree，构建时 HEAD `3adbffa`）。卡77 后当前工作区：**994 passed / 6 skipped / 52 subtests / 退出码 0**（174.86 s，Windows offscreen，HEAD `7c50d50` 上新增用例全绿） |
 | 版本来源 | `pc/serialpid/__init__.py` = `0.2.4`，三处已对齐（包 / `scripts/version_info.txt` / README）；FileVersion / ProductVersion `0.2.4.0` |
-| 开放缺陷 | B 类 **3** 条（B-02、B-06、B-07）；P 类 **5** 条；已修复 **24** 条（均带提交号 / 覆盖用例）；严重度 低 3 / 中 0 / 高 0。B-13 / B-23 观察中，不计开放；B-21 已由卡71 修复（测试基础设施，Qt DeferredDelete 收口） |
+| 开放缺陷 | B 类 **2** 条（B-02、B-06）；P 类 **5** 条；已修复 **26** 条（均带提交号 / 覆盖用例）；严重度 低 2 / 中 0 / 高 0。B-13 观察中，B-23 已由卡78 消除，均不计开放；B-07 已由卡77 修复（命令级等待器 + 吞 ACK 注入） |
 | 辨识（稳定部分） | 整段辨识 + 瞬态自动检测 / 截窗 / 报告；真机 19.6 min → `not_identifiable`（R² 0.161），878 s → `low_confidence`（K=0.193 / τ_eff=186 s / R² 0.9254）；真机 SP 阶跃正样本**未取得** |
 | 辨识（实验性） | 闭环两步辨识（卡67）：模拟器闭环 RMSE 降 95.7%，模拟器日常 R² 0.9849；真机 878 s 反而更差（R² 0.46–0.51，RMSE 降幅 −157%～−169%），仍 `low_confidence`；闭环永不进 `validated` |
 | IMC | 算法与界面已落地（`simc` / `rivera`，λ 1/2/3τ），文献算例锁公式；真机定性模型 IMC 三档超调 0%、调节时间 577/1145/1586 s；**仅 PC 模拟器验证，真机未验证** |

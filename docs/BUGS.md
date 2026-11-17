@@ -73,18 +73,18 @@ B-21 与 B-20 **不同根因**（卡65 判定）；B-21 已由卡71 定性并修
 | B-22 | 全量串联时 `test_closed_loop_rolls_back_when_worse` 偶发 FAILED（单跑 PASS），失败点在"等待回滚完成 / 读取参数"的即时断言与后台回滚线程之间 | 异步收敛假红（B-12 同型）：主线程同步返回不等于桩 handler 已把回滚写入落完；不是回滚逻辑失效 | **2026-11-08 已修复（卡61）**：桩服务暴露 `rollback_done` 事件并等 `ready` 后才进 accept；回滚判定改 `async_wait.poll_until(timeout_s=3.0)`，失败带写入历史与线程现场；新增 `pc/tests/async_lint.py` 收集期警告与自测。引证：提交 `8609314`（`test(async): 回滚用例改有界轮询并加异步哨兵（卡61）`）；覆盖用例 `pc/tests/test_ai_tune_demo.py::test_closed_loop_rolls_back_when_worse`（:273 起断言）、`pc/tests/test_async_lint.py`；本轮单跑三次均 `1 passed`（10.70–10.79 s，`docs/soak/card65-b22-run1/2/3.log`）；定点连跑十次 **10/10 通过**（`docs/soak/card61-target-ten-summary.txt`）。**全量串联复跑证据（卡61 补）**：干净 worktree `8609314` 上 `853 passed / 6 skipped / 52 subtests`、152.44 s、退出码 0（`docs/soak/card61-recheck04.log`）；随后**连续十次全量 10/10 通过**，每次均 853 passed、退出码 0（`docs/soak/card61-ten-full-success.txt`）。按"测试判据修正，产品无缺陷"关闭 |
 | B-01 | `PONG.status` 只有 RUNNING / STEPPING，协议冻结的 `PongStatus.IDLE=0` 无产生路径；上电即 RUNNING，停机后也回 RUNNING | 固件状态机缺“是否进入控制循环”的标志；模拟器与主机断言同源缺失 | **2026-11-08 已修复（卡69）**：`pid_app_t` 新增 `control_enabled` / `stopped`；`app_status()` 三态（阶跃中→2 / 未使能→0 / 其余→1）；`pid_app_tick()` 首拍自动使能（保留上电自运行），`pid_app_stop()` 置 `stopped=true` 后保持 IDLE，有效 `PID_SET` / `SP_SET` / `STEP_START` 才恢复 RUNNING；软复位回 PONG 为 IDLE、下一拍转 RUNNING。模拟器 `SimEngine` 同步 `_reset_state` / `tick` / 三处命令分支 / `_status()` / `describe()`，并新增与 `pid_app_stop()` 对齐的 `stop_control()`。引证：`mcu/Src/pid_app.c::app_status`、`mcu/Inc/pid_app.h`（B-01 注释块）、`pc/serialpid/sim/engine.py::_status`；覆盖用例 `mcu/test/app_host_test.c` 的「首拍前 IDLE」「PID_SET 后 RUNNING」「阶跃中 STEPPING」「stop 后 IDLE + tick 不自行恢复 + SP_SET 恢复 RUNNING」，本轮 `run_host_test.ps1` 两套全 PASS、零告警；`pc/tests/test_sim_engine.py::test_idle_status_before_first_tick_and_reset`、`test_sim_describe_shows_idle_state`，`pc/tests/test_sim_firmware_parity.py` 四组逐字节比对 23 passed。**真机 PONG.status 仍未 OBSERVED**（本机无串口，归 P-05），本条关闭的是“无产生路径”的代码缺陷，不是真机实测结论 |
 | B-05 | 曲线显隐与事件日志落盘两项体验缺口 | `plot_panel` 只有「纵轴自动」一个复选框；`log_panel`「导出」只导遥测 CSV，事件只存在于 `QPlainTextEdit` | **2026-11-08 已修复（卡69）**：① `plot_panel` 新增 SP / PV / OUT / ERR 四曲线独立复选框，显隐写入 `config.json` 的 `plot_visibility` 并重启恢复；`err` 真曲线入环形队列第 5 列，导出仍走 `TelemetryBuffer` 全量样本（`csv_export.DEFAULT_FIELDS` 五列不变）；② `log_panel` 新增 2000 条事件环形缓冲与「导出日志」按钮，`export_log_to()` 输出 UTF-8 文本，文件头注明“仅含最近 N 条 / 本次导出 X 条”，每行 `[YYYY-MM-DD HH:MM:SS.mmm] LEVEL 消息`。引证：`pc/serialpid/gui/plot_panel.py`（`_on_curve_visibility_changed` / `_resolve_visibility` / `_persist_visibility`）、`pc/serialpid/config.py`（`plot_visibility` / `DEFAULT_PLOT_VISIBILITY` / `_coerce_visibility`）、`pc/serialpid/gui/log_panel.py`（`EVENT_LIMIT` / `export_log_to` / `_on_clear_log_clicked`）；覆盖用例 `pc/tests/test_plot_panel_ui.py` 4 例、`pc/tests/test_log_export.py` 5 例；本轮 PC 全量 950 passed / 6 skipped / 52 subtests（exit 0），MCU 主机两套全 PASS。**未做文件级滚动日志**（无 `RotatingFileHandler`），落盘是用户手动导出、按环形上限截断；如后续要自动长期留档，另立新卡 |
+| B-07 | 命令级应答超时缺失：`comm.py` / `comm_qt.py` / `main_window.py` 只做 `PID_ACK` 编解码，没有针对命令的短生命周期等待；固件收下命令却不回 ACK 时，界面只能靠心跳判死（心跳默认关）或人工从曲线看出没动作。链路级看门狗只回答“链路是否活着”，回答不了“这一条命令有没有被回应” | 下发路径没有命令级等待器，ACK / 事件 / 遥测回显三种确认口径也未区分 | **2026-11-17 已修复（卡77，提交 `7c50d50`）**：`CommCore` 按命令登记短生命周期 `PendingCommand`：`PID_SET` 等 `PID_ACK`（接受/拒绝都算已回应）、`SP_SET` 等 SP 遥测回显（`1e-4` 容差）、`STEP_START` 只等 `StepPhase.RUNNING`；`STEP_STOP` 因幂等停止可能无事件而故意不登记。超时只删记录并回调 `on_ack_timeout`，**绝不自动重发**；默认 2 s、可配 0.5–10 s，写入 `comm.ack_timeout_s`。GUI 链路设置可运行期改档，参数/阶跃面板给三段式提示；API 504 与命令级超时统一为“已下发、结果未知”。离线劣化层新增 `drop_ack`，只吞 `PID_ACK` / `STEP_EVENT`、遥测照常，可稳定复现“设备不回确认”。引证：`pc/serialpid/comm.py`（`COMMAND_EXPECTATIONS` / `_register_pending` / `_matches` / `_note_response` / `_check_ack_timeouts`）、`pc/serialpid/sim/degradation.py`（`drop_ack` / `_ACK_TARGETS` / `ack_swallowed`）、`pc/serialpid/gui/link_settings.py`、`pc/serialpid/gui/param_panel.py::show_ack_timeout`、`pc/serialpid/gui/step_panel.py::show_ack_timeout`；覆盖用例 `pc/tests/test_command_ack.py` 10 例（超时只报一次、不重发、ACK/事件/SP 回显撤销、等待表不累积、吞 ACK 不动遥测、两面板文案）、`pc/tests/test_fault_ui.py::test_swallowed_ack_surfaces_command_timeout_in_gui`、`pc/tests/test_link_settings.py` 三项配置/运行期改档用例；PC 全量 **994 passed / 6 skipped / 52 subtests**（174.86 s，rc=0）。**未做真机 ACK 时序验证**（本机无串口，归 P-05） |
 | B-24 | 2 h 标准长稳跑（卡73）收尾时留下一条假的"定时辨识失败"：`t=7202.9 s`（本轮 2 h 边界之后 2.9 s）报 `读取 /api/status 失败：<urlopen error [WinError 10061] 由于目标计算机积极拒绝>`，被计入辨识成功率（11/12） | `ApiPoller` 的辨识节拍与 `app.quit` 收尾在同一时刻触发：最后一轮辨识在主窗口拆除、API 端口已释放之后才发起 HTTP 请求，必然被拒；不是辨识引擎或 API 端点缺陷（同一轮其余 11 次辨识全部跑通，API 读 2880 次 0 失败） | **2026-11-08 已修复（卡73，长跑工具侧；`pc/serialpid/` 产品代码未改）**：新增 `ApiPoller.past_deadline()`，距本轮结束不足 60 s 不再起新动作（代价是最后一分钟少 12 次 GET）。引证：`tools/soak_test.py::ApiPoller.past_deadline` / `run()` 循环入口；覆盖用例 `pc/tests/test_soak_tool.py::test_poller_skips_actions_in_teardown_window`、`test_poller_without_deadline_never_blocks`；复核跑 `docs/soak/card73-teardown-guard-20261108.*`（118 s 收尾、边界辨识未再发起、34 行 API 事件 0 失败）；主跑证据 `docs/soak/soak-2h-20261108-1900.md`「归因 §5」 |
 | B-21 | 多文件组合跑（`test_api_bridge + test_api_server + test_api_security + test_ai_tune_demo`，及加 `test_api_identify` 的五文件版）在 33–36% 处进程原生退出：`Fatal Python error: Aborted` / `Windows fatal exception: access violation`，faulthandler 栈固定落在 `socketserver.py write ← server.py::_send_raw ← _send_json ← _serve`，崩溃时正在跑的服务端用例每次不同 | 测试夹具把 `deleteLater()` 当成已经销毁：`QApplication.processEvents()` **不处理** DeferredDelete，`MainWindow` / `QDialog` 的 C++ 对象于是留到后续用例或 GC 才被直接析构；WER 原生记录落在 `pyside6.abi3.dll` `0xc0000005` offset `0x183ea`（同 bucket 反复出现）与 `ucrtbase.dll` `0xc0000409`，与 winsock / server 写路径无关。faulthandler 里那条 server 写线程栈是误导性现场，不是根因 | **2026-11-08 已修复（卡71，测试基础设施；不改任何端点语义，`server.py` 一行未改；提交 `7f91e0c`）**：新增 `pc/tests/qt_lifecycle.py::flush_deferred_deletes()`（`sendPostedEvents(None, QEvent.Type.DeferredDelete)` + `processEvents`）；`conftest.py::pytest_runtest_teardown` 在每个用例所有 fixture 收尾后统一 flush；`test_api_bridge` / `test_api_security` / `test_api_identify` 的 window 与 dialog fixture 全部改用该收口；新增回归 `pc/tests/test_qt_lifecycle.py::test_process_events_alone_leaves_deferred_delete_pending`，钉住“processEvents 不销毁 / flush 后销毁”。**复现率说明**：修复前本机新代码下四文件 3 次 200、五文件 2 次 214 已全绿，原组合当前状态本就不易复现；因此不声称“先红后绿对照”，只把十次连跑当哨兵。引证：`pc/tests/qt_lifecycle.py`、`pc/tests/conftest.py::pytest_runtest_teardown`、`pc/tests/test_qt_lifecycle.py`；修复后五文件组合连跑十次全绿（`docs/soak/card71-b21-sentinel-final-1..10.log`，每次 214 passed），安全+辨识 160 passed（`docs/soak/card71-b21-security-identify.log`）。WER 证据：`pyside6.abi3.dll` `0xc0000005` offset `0x183ea`、`ucrtbase.dll` `0xc0000409` offset `0xa527e`（2026-11-08 15:18–15:23，与卡65 崩溃日志同批）。**证据分级（不冒充完整栈）**：WER 只到“模块 + 偏移”，`.dmp` 未留存；自建 VEH 探针在四路并发下未再触发，`docs/soak/b21-native-stack.log` 只有 `=== VEH installed ===`，**没有拿到 AV 调用帧**；定性依据是 WER 模块/偏移 + `processEvents`/DeferredDelete 机制实验，不是完整原生调用栈。另修正一条哨兵假红：原 `625` 裸子串会把指标“过零次数 625”误判成硬编码 `0.625`，已把判据收窄到参数表 `ki` 行（`pc/tests/test_ai_tune_demo.py::test_closed_loop_rolls_back_when_worse`） |
 
 ## 二、仍存在（开放）
 
-行号均按 2026-11-08 当前代码。**本节 3 条均保持开放**：B-02 待硬件选型、B-06 是模拟器口径说明、B-07 待真机联调决定；B-01 与 B-05 已由卡69 关闭并移入第一节。
+行号均按 2026-11-08 当前代码。**本节 2 条均保持开放**：B-02 待硬件选型、B-06 是模拟器口径说明；B-01 与 B-05 已由卡69 关闭，B-07 已由卡77 关闭，均移入第一节。
 
 | 编号 | 级别 | 现象 / 限制（当前代码形态） | 影响 | 计划 |
 | --- | --- | --- | --- | --- |
 | B-02 | 低 | 接线口径仍待硬件：`docs/wiring.md` 已存在并与 `user_guide.md` 互链，含 USB-TTL 交叉接线、GND 共地、3.3V TTL 电平三条要点（`wiring.md` 第 2 节给的是 USART1 通用映射 PA9=TX / PA10=RX，并写明"具体引脚以你的 CubeMX USART1 配置为准"） | 换用非 USART1 或其它型号时需按实际引脚重核表内映射；传感器 / 执行器接口与标定值仍未定 | 硬件选型拍板后回填实物引脚、通道与标定值 |
 | B-06 | 低 | 模拟器口径已过时重写（不是删除）：离线模拟器**已是闭环**——`SimEngine`（协议会话 / PID / 阶跃状态机）+ `Plant`。已建模：对象增益 `gain`、两级惯性串联 `tau1_s` / `tau2_s`（`tau2_s<=0` 退化为一阶）、纯延迟 `delay_steps`（0–1000 拍，`MAX_DELAY_STEPS=1000`）、测量噪声 `noise_std`、测量量化 `quantum`、执行量饱和 0–100；PID 为固定周期位置式，含积分限幅（`pc/serialpid/sim/engine.py:51 INTEGRAL_LIMIT=50.0`，:233-238 积分夹取 + 输出钳位）。`docs/simulation.md` §2 给 8 个场景预设（快速小惯性 / 慢速大惯性热对象 / 大延迟对象 / 带噪声传感器 / 大增益易振荡 / 执行器饱和 / 粗糙量化 / 纯延迟主导），每个对应一类真实对象。**仍未建模**：执行器动态（阀门死区 / 回差 / 速率限制）、对象参数随工况漂移（温升改变 τ 与 gain；2026-11-08 卡51 补记：漂移现在**可以测量**——用 `pc/serialpid/ident` 对不同时段/阶跃段分别辨识 gain/τ 再对比，口径见 `docs/IDENTIFICATION.md`，但模拟器本身仍不建模漂移）、环境扰动与多回路耦合、传感器动态与安装延迟、真实采样抖动与线缆干扰；微分项无滤波（`engine.py:235` 直接 `(err-last_err)/dt`），无微分先行、无设定值权重、无输出速率限制（card44 19:56 复核：参数名与 `plant.py:43-47`、积分限幅 `engine.py:51 INTEGRAL_LIMIT=50.0`、输出钳位 `:49 / :86` 均未变，行号已按现文件更新） | **模拟器上调出来的 Kp / Ki / Kd 不能直接搬到真机**：它只是数学替身，模拟器上"刚好不振荡"的参数到真机上仍可能振荡或超调。模拟器是本轮的**离线闭环**结论，不是真机结论；原因已从"没闭环"变为"闭环但对象模型仍是简化体"（缺执行器动态 / 参数漂移 / 扰动 / 传感器动态 / 采样抖动） | v0.3 真机联调以实物曲线为准；引用模拟器结论时一律注明"离线闭环模拟"。下一步若要提精度，优先补执行器死区 / 速率限制与对象参数漂移，而不是加更多预设 |
-| B-07 | 低 | 命令级应答超时仍缺：`pc/serialpid/comm.py`、`comm_qt.py`、`gui/main_window.py` 里只有 `pack_pid_ack` / `unpack_pid_ack` 的编解码，没有针对 `PID_ACK` 的定时器或超时判定（全文件 grep `ACK` 无超时逻辑）。链路级看门狗已覆盖链路死活（card28 / card32）：`comm.py` 的 `set_heartbeat` / `clamp_heartbeat` / `reset_stats`，心跳**默认关**（`main_window.py:103 DEFAULT_HEARTBEAT_INTERVAL_S = 0.0`）、可在「工具 → 链路设置…」运行期开启并改周期，连续 3 次无 `PONG` 且同窗口无任何帧才判 `heartbeat-timeout` | 固件收下命令却不回 ACK 时，界面不会单独报「应答超时」，只能靠心跳判死（且心跳默认关）或人工从曲线看出没动作；这类"命令静默失败"最难排查 | 保留观察：心跳已覆盖"链路是否活着"，命令级超时待真机联调后再决定是否需要；若做，落在 `main_window` 的下发路径（发送时挂一次性定时器，收到对应 ACK 即撤销） |
 
 
 
@@ -152,25 +152,25 @@ B-21 原为卡58 收口时补登的第三条（多文件组合跑的原生 abort
 
 ## 五、开放缺陷统计与优先级（card44 复核）
 
-统计口径：只数判定为"仍存在"的 B 类与"待真机确认"的 P 类；已修复 **25 条**（一、已修复 20：
-F-01–F-10 共 10、B-01、B-03、B-04、B-05、B-08、B-11、B-12、B-21、B-22、B-24 共 10；二·B 已修 4：B-15–B-18；再加 B-20 收口），
+统计口径：只数判定为"仍存在"的 B 类与"待真机确认"的 P 类；已修复 **26 条**（一、已修复 21：
+F-01–F-10 共 10、B-01、B-03、B-04、B-05、B-07、B-08、B-11、B-12、B-21、B-22、B-24 共 11；二·B 已修 4：B-15–B-18；再加 B-20 收口），
 全部带提交号与覆盖用例 / 证据，可复查。其中 **B-12、B-22 是"测试判据修正，产品无缺陷"**（卡48 判据改实例级 + 有界轮询；卡61 回滚用例改有界轮询 + 异步哨兵），**B-21 是"测试基础设施修正，产品无缺陷"**（卡71 Qt DeferredDelete 收口），**B-24 是"长跑工具收尾竞态，产品无缺陷"**（卡73 `ApiPoller.past_deadline`），列在已修复里只为编号留痕，不计产品缺陷。
 card44 复核后开放项曾为 9 条；此后 card50 收敛 B-10、card55 关闭 B-08、card54 关案 B-09、
-card57 关闭 B-11、card56 关闭 B-20，card69 关闭 B-01 / B-05，逐项减少到当前 **3 条**（B-02、B-06、B-07）。
+card57 关闭 B-11、card56 关闭 B-20，card69 关闭 B-01 / B-05，card77 关闭 B-07，逐项减少到当前 **2 条**（B-02、B-06）。
 另有 **B-13 一条观察中**（见「二·A」，不计入本表）；**B-23 已由卡78 消除**（第三方兼容规避，不计产品缺陷）。
 card53 的安全验收把 B-15–B-18 四条例为**已修复**（崩溃类 1 + 可用类 1 + 语义类 2），
 B-19 是"加固类记录"（只写死语义、未改行为），两者都不改变开放 B 类的数量。
 
 | 项 | 数量 | 说明 |
 | --- | --- | --- |
-| 开放缺陷（B 类） | 3 | B-02、B-06、B-07（B-01 / B-05 已由卡69 修复；B-08/B-11/B-20/B-21/B-22 已修复；B-09 已关案；B-10 已收敛） |
+| 开放缺陷（B 类） | 2 | B-02、B-06（B-01 / B-05 已由卡69 修复，B-07 已由卡77 修复；B-08/B-11/B-20/B-21/B-22 已修复；B-09 已关案；B-10 已收敛） |
 | 待真机确认（P 类） | 5 | P-01–P-05，全部卡在硬件 / 上板前置 |
-| 已修复 | 25 | 一、已修复 20（F-01–F-10、B-01、B-03、B-04、B-05、B-08、B-11、B-12、B-21、B-22、B-24）+ 二·B 已修 4（B-15–B-18）+ B-20 = 25；每条均有提交号 + 覆盖用例 / 归档证据 |
-| 严重度分布 | 低 3 / 中 0 / 高 0 | 中的 B-08 / B-21 均已修复，B-09 关案、B-20 修复，开放项全部为低 |
+| 已修复 | 26 | 一、已修复 21（F-01–F-10、B-01、B-03、B-04、B-05、B-07、B-08、B-11、B-12、B-21、B-22、B-24）+ 二·B 已修 4（B-15–B-18）+ B-20 = 26；每条均有提交号 + 覆盖用例 / 归档证据 |
+| 严重度分布 | 低 2 / 中 0 / 高 0 | 中的 B-08 / B-21 均已修复，B-09 关案、B-20 修复，开放项全部为低 |
 
 发布报告统计由 `scripts/release.py::_bug_stats()` 直接解析本节三张表（二、B- / 三、P- / 一、+ 二·B 已修），
-卡71 后生成值自动为 **开放 3 / 待真机 5 / 已修复 25**（卡73 追加 B-24）；`docs/releases/v0.2.4.md` 的 3 / 5 / 24 与
-`docs/releases/v0.2.3.md:22` 的 6 / 18 都是各自发布时快照，不回写历史报告，下次发布按 25 生成。
+卡71 后生成值自动为 **开放 2 / 待真机 5 / 已修复 26**（卡73 追加 B-24、卡77 追加 B-07）；`docs/releases/v0.2.4.md` 的 3 / 5 / 24 与
+`docs/releases/v0.2.3.md:22` 的 6 / 18 都是各自发布时快照，不回写历史报告，下次发布按 26 生成。
 
 **建议下一批（v0.3 前）的修复顺序**，依据是"会不会把人带错 × 是否阻塞真机结论"：
 
@@ -181,8 +181,7 @@ B-19 是"加固类记录"（只写死语义、未改行为），两者都不改�
    **所有真机结论的前置**；它不修，B-01 的真机 OBSERVED / P-03 永远只能写"未确认"。
 4. **B-11（已修复，卡57）**——离线演练第 3 步曾必 FAIL，会被人误读成固件问题；模拟器已复刻固件量程，改动只在
    `SimEngine` 的 `PID_SET` 分支 + 一句文档，性价比最高（固件侧量程已由卡55 补齐）。
-5. **B-07**（低但高频）——命令静默失败是用户最难自查的故障类型，且心跳默认关（`main_window.py:103`
-   `DEFAULT_HEARTBEAT_INTERVAL_S = 0.0`，2026-11-08 复核仍为 0）；实现成本低。
+5. **B-07（已修复，卡77）**——命令级等待器已落地：`PID_SET` / `SP_SET` / `STEP_START` 分别等 ACK / 遥测回显 / RUNNING 事件，超时只提示、不自动重发；`drop_ack` 可离线复现“设备不回确认”；真机时序验证仍随 P-05。
 6. **B-05（已修复，卡69）**——曲线显隐（四曲线独立开关 + `plot_visibility` 持久化）与事件日志落盘（2000 条环形缓冲 + 「导出日志」）已补齐；自动滚动文件日志仍不做。
 7. **B-01（已修复，卡69）**——IDLE 三态产生路径已补齐（首拍前 / 显式 stop / 软复位回 PONG），固件 + 模拟器 + 主机断言同步；真机 PONG.status 的 OBSERVED 仍随 P-05。
 8. **B-02 / B-06**（低）——B-02 等硬件选型拍板（受 B-10 影响）；B-06 已是口径说明，
