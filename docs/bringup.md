@@ -760,6 +760,101 @@ OUT 是闭环算出来的。三版控制器的教训（都踩过，别再走）�
 - 待办：真机三步（第 5/6/8）要在有传感器/执行器、有串口的机器上补跑，补跑后把报告里的回填块
   贴进 §8.3 并删掉“未完成”行。
 
+### 8.5 真机会话整合执行包（`tools/real_session.py`，卡 72）
+
+§8.4 解决的是“某一步怎么问、怎么判”，但历史卡的真机积压仍然散在五处：八步自测的第 5/6/8 步
+（卡 34/48/59）、真机阶跃考卷（卡 66）、IMC 参数真机验证（卡 68）、B-01 的 PONG.status 三态
+（卡 69），以及可选的 H750 USART1 回烧（`aada70a`）。卡 72 把这些压成**一次插板会话**，
+每段结束把状态写进会话 JSON，任何一段失败都能 `--only` 单独重跑，不用从头来。
+
+**五段（顺序即依赖）**
+
+| 段 | 名称 | 预计 | 做什么 | 用到的既有能力 |
+| --- | --- | --- | --- | --- |
+| 0 | 前置 | 5 min | 端口/链路、当前 SP/PV/OUT、PONG `fw_ver`、原 PID 增益记录（回滚用） | `bringup_check.Link` + PONG |
+| 1 | 八步 | 20 min | 1 回环（可选）2 PONG 3 ACK 4 遥测；5/6 向导；7 自动阶跃；8 掉电向导 | `bringup_check` 1–4/7 + `bringup_wizard` 5/6/8 |
+| 2 | 阶跃考卷 | 10 min | SP **32 → 40 → 32** 两次阶跃，全程录制，产出可辨识 CSV | `card66_step_capture` 的时序与列名 |
+| 3 | IMC | 10 min | 第 2 段辨识 → 算 IMC → 下发 → 录制响应 → **OBSERVED** | `serialpid.ident` + `imc_tuning` |
+| 4 | PONG IDLE | 5 min | RESET→IDLE、运行→RUNNING、阶跃→STEPPING（B-01） | PONG / STEP 事件 |
+
+总时长按卡面 50–60 分钟；离线干跑可把 `--baseline --hold --tail --imc-hold` 压到秒级。
+
+**用法**
+
+```bash
+# 真机：COM 号以设备管理器为准。板子被拔过，重插后 COM 号可能变，按 VID:PID 找（CH340 常见 1A86:7523）
+python tools/real_session.py --port COM5
+
+# 只重跑第 2 段（沿用上次会话文件，不用重新插板/重跑前置）
+python tools/real_session.py --port COM5 --only 2 \
+  --session-file docs/telemetry/<日期>/dryrun-19024/real_session_<时间>.json
+
+# 无板离线干跑（TCP 模拟器；报告头部会标“非真机”）
+python tools/fake_mcu.py --port 19024          # 另开一个终端
+python tools/real_session.py --tcp 127.0.0.1:19024 \
+  --baseline 2 --hold 4 --tail 1 --telemetry 3 --imc-hold 3 \
+  --out %TEMP%\real_session --answers answers.txt
+```
+
+`--answers` 的回答顺序：操作人 → 原 PID 增益（可空）→ 第 3/6/7 步负载安全 `y/n`
+→ 第 5 步是否有传感器 `y/n` → 第 6 步 `回车=继续 / s=跳过` → 第 3 段是否下发低置信
+IMC `y/n`。真机第 8 步另有“回车=下发并等待 / s=跳过”和断电后两次回车；模拟器第 8 步直接
+SKIP，不消耗答案。
+
+**三条硬约束（写进脚本，不是口号）**
+
+1. **非真机不出 PASS**：第 1 段里 `bringup_check` 在 TCP 下本来会回 PASS 的 2/3/4/7 步，
+   会话层统一降级成 `OBSERVED`，并在差异列写“非真机链路：协议通路成立，但不能当物理 PASS”。
+   第 2/3/4 段同样最高只到 OBSERVED。只有真机 `--port COMx` 才可能出 PASS。
+2. **失败不带走整场**：某段 FAIL 只记录并继续下一段；报告尾部另出
+   `real_session_defects_<时间>.md`，列清段/步/实测/先查方向，供人工登记 `docs/BUGS.md`。
+   本卡纪律是**只验证与记录，不修任何产品代码**。
+3. **IMC 降级不静默**：第 2 段 `not_identifiable` 时，第 3 段改用
+   `imc_tuning.qualitative_model()`（K=0.193 / τ=142 s / L=45 s，`low_confidence`），
+   报告写“仅供参考（基于低置信模型）”；低置信模型**默认不下发**，要人明确回答 `y`。
+
+**收尾与归档**
+
+- 默认归档到 `docs/telemetry/<YYYY-MM-DD>/`：
+  `real_session_frames_*.jsonl`（全段原始帧）、`real_session_telemetry_*.csv`（六列遥测）、
+  `real_session_steps_*.jsonl`（每步判定/回答/统计）、`card72_step_*.csv/.json`（第 2 段考卷）、
+  `real_session_report_*.md`（五张历史卡回填表）。
+- 收尾会回写前置记录的 SP；原 PID 只在操作人填了 Kp/Ki/Kd 时才能自动回滚，没填报告会标
+  “原 PID 未记录，第 3 段覆盖后无法自动回滚”。
+- 报告里的“卡34/48/59 / 卡66 / 卡68 / 卡69 / aada70a”五张表就是一次回填的底稿：
+  **只有真机 PASS 行才可贴进 §8.3**；OBSERVED/SKIP 原样保留在 §8.5 会话记录里，
+  并把 §8.3 的“未完成”行按实际情况删改。
+- H750 USART1 修正回烧在卡面标低优先级可选，默认行永远是 `SKIP`；WCH-Link 不在位时不假装做过。
+
+**本轮实测边界（诚实记录，2026-11-08）**
+
+- 本机 `serial.tools.list_ports.comports()` 仍为 **0 个串口**，用户确认无传感器/执行器
+  （§8.3 同口径）。因此**真机五段一次都没走**，五张历史卡的验收表仍为空；本节只记录脚本就绪
+  与离线干跑。
+- 离线干跑（`tools/fake_mcu.py --port 19024`，`--baseline 2 --hold 4 --tail 1 --telemetry 3
+  --imc-hold 3`）：退出码 0；第 2 段 220 行 CSV；第 3 段辨识 `not_identifiable` → 定性模型
+  Kp=2.236 / Ki=0.01575 / Kd=0；第 4 段三态序列 `IDLE → RUNNING → STEPPING → RUNNING`。
+  本次原始帧/遥测/报告已归档到 `docs/telemetry/2026-11-08/dryrun-19024/`（README 明确标注
+  “非真机”）。这些数字**不能当 PASS，也不能贴进 §8.3**。
+- 单测 `pc/tests/test_real_session.py`：11 例，覆盖 PASS+SKIP 不能合成整体 PASS、PONG 缺 IDLE
+  判 FAIL、非真机不出 PASS、IMC 降级、五张卡报告字段、增益解析与会话文件读写。
+- PC 全量回归：`970 passed, 6 skipped, 52 subtests passed`（包含并发卡已落盘的新用例；
+  本卡新增的 11 例全过，无回归）。`--only 4` 断点续跑已用归档会话文件实跑，退出码 0。
+- 待办：有板子后按本节命令补跑；第 3 段若仍 `not_identifiable`，先回第 2 段把 `--hold` 加到
+  覆盖对象时间常数（当前默认 240 s），再重跑第 3 段。
+
+**2026-11-17 复核（卡 80，唤醒准备）**
+
+- 串口枚举仍为 **0**：`serial.tools.list_ports.comports()` 空，PnP 没有 CH340 / WCH-Link
+  设备；ESP32 板未插回，H750 的 Link 也未到位。真机五段**仍未执行**，P-05 保持阻塞。
+- `real_session.py` 在 9 天代码无变化后重跑干跑：`tools/fake_mcu.py --port 19080` +
+  `--baseline 2 --hold 4 --tail 1 --telemetry 3 --imc-hold 3`，**退出码 0**；
+  第 2 段 220 行、第 3 段短窗辨识给出高置信 FOPDT、第 4 段
+  `IDLE → RUNNING → STEPPING → RUNNING`。报告首行标“非真机”，仍只判 OBSERVED/SKIP。
+- 真机积压清单复核：仍为**五类、无新增**——八步 5/6/8、卡 66 阶跃考卷、卡 68 IMC 真机、
+  卡 69/B-01 PONG.status、H750 USART1 可选回烧。插板后按本节命令一次跑完；0 串口时
+  不得把干跑结果写成“已唤醒”。
+
 ---
 
 ## 9. ESP32 路线（ESP-IDF 移植，与 H750 并列）
