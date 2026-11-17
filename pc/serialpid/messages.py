@@ -337,8 +337,8 @@ def ack_timeout_message(command: str, waited_ms: int) -> UserMessage:
             + "这不等于下发失败，也不能据此断定设备没有执行"
         ),
         next_step=(
-            "先看设备是否仍在运行、SP / 曲线有没有变化；确认后再手动重发一次。"
-            "程序不会自动重发，避免重复写入"
+            "先看设备是否仍在运行、SP / 曲线有没有变化，或查 GET /api/status；"
+            "确认后再手动重发一次。程序不会自动重发，避免重复写入"
         ),
         detail=f"command={command or 'UNKNOWN'} waited={waited_ms}ms",
     )
