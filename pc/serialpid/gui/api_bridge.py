@@ -346,6 +346,17 @@ class ApiBridge(QObject):
                 "遥测缓冲里没有任何样本，无法辨识（界面还没连接 / 还没开始采集）"
             )
 
+        picked, requested = self._pick_samples(all_samples, window_s, start_ms, end_ms)
+        return self._identify_picked(picked, requested, str(model), int(smooth))
+
+    def _pick_samples(
+        self,
+        all_samples: List[Any],
+        window_s: Optional[float],
+        start_ms: Optional[int],
+        end_ms: Optional[int],
+    ) -> Tuple[List[Any], Dict[str, Any]]:
+        """按"最近 window_s 秒"或"start_ms..end_ms"挑一段样本（卡88 复用）。"""
         if start_ms is not None and end_ms is not None:
             picked = [s for s in all_samples if start_ms <= int(s.t_ms) <= end_ms]
             if not picked:
@@ -362,18 +373,32 @@ class ApiBridge(QObject):
             if not picked:
                 raise ValueError("窗口内没有遥测样本")
             requested = {"window_s": float(window_s or 0.0)}
-
         if len(picked) < 2:
             raise ValueError(f"窗口内只有 {len(picked)} 个样本，至少要 2 个才能辨识")
+        return picked, requested
 
-        from ..ident import IdentConfig, IdentDataError, identify_series, series_from_arrays
+    def _series_from_picked(self, picked: List[Any]):
+        """样本 -> ``ident.Series``（辨识与瞬态扫描共用同一条数据准备路径）。"""
+        from ..ident import series_from_arrays
 
         t = [int(s.t_ms) / 1000.0 for s in picked]
         out = [float(s.out) for s in picked]
         pv = [float(s.pv) for s in picked]
         sp_values = [self._num(s.sp) for s in picked]
         sp = None if any(v is None for v in sp_values) else sp_values
-        series = series_from_arrays(t, out, pv, sp, t_unit="s", name="telemetry-window")
+        return series_from_arrays(t, out, pv, sp, t_unit="s", name="telemetry-window")
+
+    def _identify_picked(
+        self,
+        picked: List[Any],
+        requested: Dict[str, Any],
+        model: str,
+        smooth: int,
+    ) -> Dict[str, Any]:
+        """对已选好的样本跑一次辨识并写入缓存（卡88 的"辨识"一步）。"""
+        from ..ident import IdentConfig, IdentDataError, identify_series
+
+        series = self._series_from_picked(picked)
         config = IdentConfig(model=str(model), smooth=int(smooth))
         try:
             result = identify_series(series, config)
@@ -384,6 +409,49 @@ class ApiBridge(QObject):
         with self._identify_lock:
             self._last_identify = payload
         return payload
+
+    def suggest(
+        self,
+        *,
+        refresh: bool = False,
+        window_s: Optional[float] = None,
+        start_ms: Optional[int] = None,
+        end_ms: Optional[int] = None,
+        model: str = "auto",
+        smooth: int = 5,
+        level: str = "中",
+        form: str = "simc",
+    ) -> Dict[str, Any]:
+        """卡88：辨识 → IMC 三档 → 建议报告（**只读**，绝不写设备）。
+
+        * ``refresh=True``：现场从遥测缓冲取数跑一次辨识（用户点"生成建议"＝显式动作），
+          顺带做一次瞬态扫描；没有样本时抛 :class:`IdentifyUnavailable`（映射 409）；
+        * ``refresh=False``：只读本进程最近一次辨识缓存（``GET /api/suggest`` 走这条，
+          保证 GET 没有计算副作用），没有缓存就返回 ``available=False`` 的报告。
+        """
+        from ..auto_tune_suggest import build_suggestion, summarize_transients
+
+        transient = None
+        if refresh:
+            buffer = getattr(self._window, "_buffer", None)
+            all_samples = buffer.samples() if buffer is not None else []
+            if not all_samples:
+                raise IdentifyUnavailable(
+                    "遥测缓冲里没有任何样本，无法生成建议（界面还没连接 / 还没开始采集）"
+                )
+            picked, requested = self._pick_samples(all_samples, window_s, start_ms, end_ms)
+            try:
+                transient = summarize_transients(self._series_from_picked(picked))
+            except Exception as exc:  # noqa: BLE001 - 扫描失败只降级为"未执行"
+                transient = {"count": 0, "segments": [], "error": str(exc)[:120]}
+            payload = self._identify_picked(picked, requested, str(model), int(smooth))
+        else:
+            payload = self.last_identify()
+
+        current = self.status().get("params")
+        report = build_suggestion(payload, current, level=str(level), form=str(form),
+                                 transient=transient)
+        return _finite_json(report)
 
     def _identify_payload(
         self,

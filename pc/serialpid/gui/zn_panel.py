@@ -21,12 +21,14 @@ from typing import Callable, Dict, Optional, Sequence, Tuple
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QStackedWidget,
     QTabWidget,
@@ -168,11 +170,18 @@ class ZnPanel(QWidget):
         self._imc_source = "手动输入"
         #: 最近辨识结果的读取入口（由主窗口注入，见 main_window 的 set_ident_provider）
         self._ident_provider: Optional[Callable[[], Optional[Dict]]] = None
+        #: 卡88：建议链入口（主窗口注入 ``ApiBridge.suggest`` 的 refresh 版）
+        self._suggest_provider: Optional[Callable[[], Dict]] = None
+        #: 卡88：最近一次建议报告（字典，测试与"只读"断言用）
+        self._suggest_report: Optional[Dict] = None
 
         tabs = QTabWidget()
         tabs.addTab(self._build_closed_tab(), "闭环 · 临界振荡法")
         tabs.addTab(self._build_open_tab(), "开环 · 反应曲线法")
         tabs.addTab(self._build_imc_tab(), "模型基 · IMC")
+        # 卡88：第四页是只读建议报告，**没有下发按钮**——只给建议，下发仍在
+        # IMC 页签 / 参数面板由用户手动点。
+        tabs.addTab(self._build_suggest_tab(), "建议 · 只读链")
 
         root = QVBoxLayout(self)
         root.addWidget(tabs)
@@ -389,6 +398,92 @@ class ZnPanel(QWidget):
         lay.addWidget(formulas)
         lay.addStretch(1)
         return page
+
+    # -- 建议报告（卡88）：只读链 ------------------------------------------- #
+
+    def set_suggest_provider(self, provider: Callable[[], Dict]) -> None:
+        """注入「生成建议」入口；主窗口传 ``lambda: self._api.suggest(refresh=True)``。"""
+        self._suggest_provider = provider
+
+    def _build_suggest_tab(self) -> QWidget:
+        page = QWidget()
+        note = _WrappedLabel(
+            "只读链：瞬态扫描 → 辨识 → IMC 三档（λ = 1 / 2 / 3 × τ）→ 建议报告。"
+            "报告只给建议，不会自动下发；要下发请把数值带到「模型基 · IMC」或参数面板手动点。"
+        )
+        note.setWordWrap(True)
+        note.setObjectName("suggest_scope")
+        note.setStyleSheet(f"color: {COLORS['muted']};")
+
+        self._suggest_btn = QPushButton("生成建议（辨识 → IMC）")
+        self._suggest_btn.setToolTip(
+            "读当前遥测缓冲跑一次辨识，再按三档 λ 算 IMC 参数并试跑闭环；只读，不下发"
+        )
+        self._suggest_btn.clicked.connect(self._on_suggest)
+
+        self._suggest_hint = _WrappedLabel("还没有生成建议")
+        self._suggest_hint.setWordWrap(True)
+        self._suggest_hint.setObjectName("suggest_status")
+        self._suggest_hint.setStyleSheet(f"color: {COLORS['muted']};")
+
+        self._suggest_text = QPlainTextEdit()
+        self._suggest_text.setReadOnly(True)
+        self._suggest_text.setObjectName("suggest_report")
+        self._suggest_text.setPlaceholderText(
+            "点「生成建议」后，这里给出对象模型（K/τ/L、R²、置信等级）、"
+            "三档 IMC 参数与当前 Kp/Ki/Kd 的对比。"
+        )
+        self._suggest_text.setMinimumHeight(140)
+
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(4, 6, 4, 6)
+        lay.addWidget(note)
+        lay.addWidget(self._suggest_btn)
+        lay.addWidget(self._suggest_hint)
+        lay.addWidget(self._suggest_text, 1)
+        return page
+
+    def _on_suggest(self) -> None:
+        if self._suggest_provider is None:
+            self._suggest_hint.setText("建议链未接入（主窗口没有注入 ApiBridge.suggest）")
+            self._suggest_hint.setStyleSheet(f"color: {COLORS['err']};")
+            return
+
+        from ..auto_tune_suggest import render_text
+
+        self._suggest_btn.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            report = dict(self._suggest_provider() or {})
+        except Exception as exc:  # noqa: BLE001 - 生成失败不能炸界面
+            self._suggest_report = None
+            self._suggest_text.setPlainText("")
+            self._suggest_hint.setText(f"生成建议失败：{exc}")
+            self._suggest_hint.setStyleSheet(f"color: {COLORS['err']};")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._suggest_btn.setEnabled(True)
+
+        self._suggest_report = report
+        self._suggest_text.setPlainText(render_text(report))
+        if report.get("available"):
+            conf = report.get("confidence") or {}
+            label = str(conf.get("label") or "未知置信")
+            usable = bool(conf.get("usable_for_tuning"))
+            self._suggest_hint.setText(
+                f"已生成：{label}；报告只读，不会下发"
+                + ("" if usable else "（低置信：只作方向参考）")
+            )
+            self._suggest_hint.setStyleSheet(
+                f"color: {COLORS['ok'] if usable else COLORS['warn']};"
+            )
+        else:
+            self._suggest_hint.setText(
+                str(report.get("reason") or "没有可用的辨识结果")
+                + (f"｜{report['hint']}" if report.get("hint") else "")
+            )
+            self._suggest_hint.setStyleSheet(f"color: {COLORS['warn']};")
 
     def _apply_imc_model(self, model: ModelSpec, note: str, color: str) -> None:
         """把模型填进输入框并写清来源与置信（不静默替换已有值不报来路）。"""

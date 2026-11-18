@@ -172,6 +172,12 @@ class ApiRuntime(Protocol):
     #: 触发一次辨识（**纯计算**，不下发任何设备参数）。
     # def identify(self, *, window_s, start_ms, end_ms, model, smooth) -> Dict[str, Any]: ...
 
+    # -- 可选能力（card88）------------------------------------------------
+    #: 建议报告（辨识 → IMC 三档 → 报告）。``refresh=False`` 时**只读**
+    #: 最近一次辨识缓存（``GET /api/suggest`` 走这条），绝不触发辨识或写设备。
+    # def suggest(self, *, refresh: bool = False, level: str = "中",
+    #             form: str = "simc") -> Dict[str, Any]: ...
+
 
 # ---------------------------------------------------------------------------
 # JSON 入口（所有端点共用；解析前先做深度预检）
@@ -320,6 +326,15 @@ def _parse_limit(
     if value > maximum and not clamp:
         raise ValueError(f"limit 不能超过 {maximum}")
     return min(value, maximum)
+
+
+def _single(query: Dict[str, List[str]], key: str) -> Optional[str]:
+    """取查询参数的第一个值（无参返回 ``None``；重复键只认第一个）。"""
+    values = query.get(key) or []
+    if not values:
+        return None
+    text = str(values[0]).strip()
+    return text or None
 
 
 def _parse_int_number(raw: Any, name: str) -> int:
@@ -755,6 +770,7 @@ class ApiServer:
             "/api/telemetry/csv": self._get_csv,
             "/api/frames": self._get_frames,
             "/api/model": self._get_model,
+            "/api/suggest": self._get_suggest,
         }
         post_routes = {
             "/api/pid": self._post_pid,
@@ -867,6 +883,38 @@ class ApiServer:
                 payload["identify"] = None
         return 200, payload
 
+    def _get_suggest(self, query: Dict[str, List[str]]) -> tuple:
+        """卡88：建议报告（**只读**）——只编排最近一次辨识缓存，绝不写设备。
+
+        GET 不允许有计算副作用：这里**不**触发辨识、不碰串口。没有辨识缓存时
+        返回 200 ``available=false``（说明要先跑一次辨识），而不是 409——这不是
+        错误，只是还没输入。
+        """
+        level = _single(query, "level") or "中"
+        form = _single(query, "form") or "simc"
+        suggest = getattr(self.runtime, "suggest", None)
+        if not callable(suggest):
+            return 501, {
+                "ok": False,
+                "error": "not_implemented",
+                "message": "当前运行时不提供建议链（界面未接辨识/IMC 引擎）",
+            }
+        try:
+            result = dict(suggest(refresh=False, level=level, form=form) or {})
+        except ValueError as exc:
+            return 400, {"ok": False, "error": "invalid_param", "message": str(exc)}
+        except Exception:  # noqa: BLE001 - 只读端点不该把栈暴露成 500
+            _LOG.exception("生成建议报告失败")
+            return 500, {
+                "ok": False,
+                "error": "suggest_failed",
+                "message": "生成建议报告失败（详见服务端日志）",
+            }
+        result.setdefault("ok", True)
+        result.setdefault("writes_device", False)
+        result.setdefault("auto_apply", False)
+        return 200, result
+
     # ---- 写入端点 ---------------------------------------------------------
 
     def _load_json(self, body: bytes) -> Any:
@@ -945,7 +993,7 @@ class ApiServer:
             "ok": False,
             "error": "not_found",
             "message": f"未知端点 {path}；可用：GET /api/status、/api/telemetry、"
-            "/api/telemetry/csv、/api/frames、/api/model；"
+            "/api/telemetry/csv、/api/frames、/api/model、/api/suggest；"
             "POST /api/pid、/api/sp、/api/model/identify",
         }
 

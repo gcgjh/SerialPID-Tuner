@@ -170,6 +170,7 @@ curl.exe -s "http://127.0.0.1:8321/api/model?limit=2"
 | GET | `/api/telemetry/csv` | — | `text/csv; charset=utf-8`（带 BOM） | 与界面「导出 CSV」**同源同格式**，可直接存文件 |
 | GET | `/api/frames` | `limit`（默认 100，上限 5000） | `{ok, limit, count, frames:[{t_ms,dir,dir_label,type,name,len,payload,summary}, …]}` | 帧日志最近 N 条，给原始证据而不只是加工后的遥测 |
 | GET | `/api/model` | `limit`（漂移历史条数，默认 10、上限 100） | `{ok, available, limit, count, latest, history:[{recorded_at,status,family,gain,tau1_s,tau2_s,delay_s,r2,rmse}, …], identify}` | **最近一次辨识结果 + 漂移历史**（`identify` 块见 §3.1）；只读缓存，**不触发**新的辨识 |
+| GET | `/api/suggest` | `level`（`快`/`中`/`慢`，默认 `中`）、`form`（`simc`/`rivera`，默认 `simc`） | `{ok, available, auto_apply, writes_device, generated_at, level, form, level_order, identify, model:{k,tau,l,kind,status,source,notes}, confidence:{status,label,usable_for_tuning,r2,rmse,n,dt_s}, suggestions:{快/中/慢:{lam_s,form,params:{kp,ki,kd,ti,td},sensitivity,sensitivity_text,simulation:{…}}}, comparison:{available,current,default_level,default,levels}, transient, warnings, notes, reason, reason_code, hint}` | **建议报告（辨识 → IMC 三档）**；**只读**：只用最近一次辨识缓存，**不触发**辨识、**不下发**任何参数（见 §3.2） |
 | POST | `/api/pid` | `{kp, ki, kd, sp}` | `200` + `{ok, accepted, kp, ki, kd, sp, result}`（设备 ACK 回显） | 改 PID 参数；与界面「下发 PID 参数」同一条 pack→发送→等 ACK 路径 |
 | POST | `/api/sp` | `{sp}` | `200` + `{ok, accepted, sp, confirmed_by:"telemetry", message}` | 只改目标值；紧急停止也走这里 |
 | POST | `/api/model/identify` | `{window_s}` 或 `{start_ms,end_ms}`，可选 `{model,smooth}` | `200` + `{ok, status, identifiable, kind, family, params, confidence, residual, window, segment, models_tried, notes, reason, engine, writes_device}` | **触发一次辨识**：只读遥测做计算，**不写任何设备参数**（见 §3.1） |
@@ -345,6 +346,36 @@ curl -s -X POST http://127.0.0.1:8321/api/model/identify \
 ```json
 {"ok": false, "error": "not_connected", "message": "上位机未连接设备，参数没有下发。请先在串口 / TCP 通道点「连接」"}
 ```
+
+### 3.2 建议报告端点（card88 / 0.3.0 B0）
+
+`GET /api/suggest` 把已有三块拼图串成一条**只读链**：
+
+```
+最近一次辨识结果 → 模型（K/τ/L）→ IMC 三档（λ = 1×τ / 2×τ / 3×τ）→ 建议报告
+```
+
+```bash
+# 建议报告：默认「中」档 + SIMC 形式；不会重跑辨识、不会下发
+curl -s "http://127.0.0.1:8321/api/suggest"
+curl -s "http://127.0.0.1:8321/api/suggest?level=快&form=rivera"
+```
+
+三条硬口径：
+
+1. **GET 没有计算副作用**：只用 `POST /api/model/identify`（或界面「立即辨识」）
+   写下的缓存。本进程还没辨识过时返回 `200 + available:false + reason_code:"no_identify"`，
+   这不是错误（不是 `409`），照 `hint` 先跑一次辨识即可。
+2. **永远不下发**：回包固定 `writes_device:false`、`auto_apply:false`；报告只是数值建议，
+   要改设备仍然只能走 `/api/pid`、`/api/sp`（或界面按钮）。
+3. **低置信不粉饰**：`status == "low_confidence"` 时照给三档数字，但
+   `confidence.usable_for_tuning:false`、`warnings` 里写明"只作方向参考"；
+   `not_identifiable` 时 `available:false` 且 `suggestions:{}`——**一个参数都不给**。
+
+`level` 写错（例如 `fast`）会 `400 invalid_param`，不静默回落到默认档；运行时没接
+建议链（无 `suggest` 能力）时 `501 not_implemented`。界面入口在 Z-N/IMC 面板的
+第四个页签「建议 · 只读链」，点「生成建议（辨识 → IMC）」才显式跑一次辨识
+（用户动作，不是 GET），报告区直接渲染同一份 JSON 的文字版。
 
 参数越界时（实测，`limit` 来自 `config.json` 的 `param_limits`，与界面输入框同源）：
 

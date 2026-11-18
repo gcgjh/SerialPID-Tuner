@@ -439,6 +439,9 @@ class MainWindow(QMainWindow):
         # 卡68：IMC 页签的"用最近辨识结果"要读运行期的辨识缓存，而不是构造期
         # 对象（ZnPanel 在 ApiBridge 之前建），所以这里注入回调。
         self._zn.set_ident_provider(self._api.last_identify)
+        # 卡88：建议报告页签的入口。点「生成建议」＝用户显式动作，才跑一次辨识；
+        # 只读链，报告不会自动下发任何参数。
+        self._zn.set_suggest_provider(lambda: self._api.suggest(refresh=True))
         # 最近一次 PONG 的固件版本（/api/status 用；PONG 每秒一次，没必要进日志）
         self._fw_ver: int | None = None
 

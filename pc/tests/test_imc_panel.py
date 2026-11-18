@@ -34,8 +34,9 @@ def _app():
 def test_third_tab_is_imc() -> None:
     _app()
     panel = ZnPanel()
-    assert panel._tabs.count() == 3
+    assert panel._tabs.count() == 4, "IMC 之后还有 card88 的「建议 · 只读链」页"
     assert "IMC" in panel._tabs.tabText(2)
+    assert "建议" in panel._tabs.tabText(3)
 
 
 def test_manual_calc_fills_two_rows_and_sensitivity() -> None:
