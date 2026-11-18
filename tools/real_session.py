@@ -113,6 +113,33 @@ SEGMENTS: Dict[int, str] = {
 STATUS_ORDER = {"SKIP": 0, "OBSERVED": 1, "PASS": 2, "WARN": 3, "FAIL": 4}
 IDLE_LABELS = {0: "IDLE", 1: "RUNNING", 2: "STEPPING"}
 
+# 卡97：Pico（RP2040）走 USB CDC，不吃真实波特率，端口按 VID:PID 认。
+PICO_VID = 0x2E8A
+PICO_PIDS = {
+    0x0003: "BOOTSEL（UF2 拖拽态，不是应用 CDC）",
+    0x0005: "MicroPython / 常见 CDC（不是卡96 固件）",
+    0x000A: "卡96 固件口径的 CDC",
+}
+PICO_BAUD_NOMINAL = 115200
+
+# 卡97：30 分钟预算下的保守口径（SP 32→36，不是卡72 的 32→40）。
+# 时间按段分配：2 + 3 + 8 + 5 + 3 + 5 = 26，余 4 分钟机动。
+PICO30_PROFILE: Dict[str, float] = {
+    "sp0": 32.0, "sp1": 36.0, "sp2": 32.0,
+    "baseline": 20.0, "hold": 90.0, "tail": 30.0,
+    "telemetry": 10.0, "imc_step": 4.0, "imc_hold": 60.0,
+    "budget_min": 30.0,
+}
+PICO30_SEGMENTS: List[Tuple[int, str, int]] = [
+    (0, "前置（枚举/连接/原参数）", 2),
+    (1, "首联复核（PING·ACK·遥测）+ 5/6/8", 3),
+    (2, "阶跃考卷（32→36→32）", 8),
+    (3, "IMC 验证（辨识→下发→录制）", 5),
+    (4, "PONG IDLE（RESET 三态）", 3),
+    (-1, "掉电恢复（步骤 8 人工断电 10 s）", 5),
+    (-2, "机动（补跑某段或记录）", 4),
+]
+
 # 卡94：把"哪些能在 TCP 预演、哪些必须真机、失败先查什么"固化成数据，
 # 报告、插板卡和 FAIL 提示都从这里取，避免文档与脚本各写一份。
 STEP_GUIDE: List[dict] = [
@@ -444,6 +471,86 @@ def port_identities() -> List[str]:
 # --------------------------------------------------------------------------- #
 
 
+def pico_ports() -> List[dict]:
+    """只读枚举 Raspberry Pi VID（2E8A）的串口；不打开端口、不发帧。"""
+    try:
+        from serial.tools import list_ports
+
+        rows = []
+        for port in list_ports.comports():
+            if int(port.vid or 0) == PICO_VID:
+                pid = int(port.pid or 0)
+                rows.append({"device": port.device, "vid": PICO_VID, "pid": pid,
+                             "description": port.description,
+                             "role": PICO_PIDS.get(pid, "未知 Pico CDC")})
+        return rows
+    except Exception:  # noqa: BLE001 - 没装 pyserial 时按无设备处理
+        return []
+
+
+def pick_pico_port(ports: Sequence[dict]) -> Tuple[Optional[dict], str]:
+    """挑唯一的应用 CDC；BOOTSEL / 多个候选都明说不猜。"""
+    if not ports:
+        return None, "没有枚举到 Raspberry Pi（VID 2E8A）串口"
+    boot = [p for p in ports if int(p["pid"]) == 0x0003]
+    if len(boot) == len(ports):
+        return None, ("只看到 BOOTSEL（2E8A:0003）：板子在 UF2 拖拽态，不是应用 CDC；"
+                      "先烧固件、松 BOOTSEL 重启后再跑")
+    usable = [p for p in ports if int(p["pid"]) != 0x0003]
+    if len(usable) > 1:
+        names = "、".join(f"{p['device']}({p['pid']:04X})" for p in usable)
+        return None, f"有多个 Pico CDC（{names}）：用 --port 指定，脚本不替你猜"
+    return usable[0], ""
+
+
+def build_pico_plan(port: Optional[str], baud: int, budget_min: float,
+                    skip_peripherals: bool) -> str:
+    """30 分钟会话的计划卡（不连链路），给主人在插板前看一眼。"""
+    lines = ["# Pico 真机会话计划（卡97，30 分钟预算）", ""]
+    lines.append("## 前置（缺一项就别开场）")
+    lines.append("")
+    lines.append("1. 卡96 固件已烧进 Pico（`mcu/pico/` 的 UF2），且 USB CDC 首联 PASS；")
+    lines.append("2. 只插目标 Pico，没有第二个 2E8A 设备（多个会让脚本拒绝猜端口）；")
+    lines.append("3. 主人在场：第 8 步要人工断电/上电，任何写参数的操作都要人看着；")
+    lines.append("4. 负载安全：阶跃会写 SP，执行器/被控对象周围清空。")
+    lines.append("")
+    lines.append("## 载体")
+    lines.append("")
+    lines.append(f"- 端口：`{port or '（未指定，--pico 时按 VID:PID=2E8A 自动找）'}`")
+    lines.append(f"- 波特率：`{baud}`（**名义值**：USB CDC 没有真实波特率，上位机设什么都通）")
+    lines.append("- 识别口径：`2E8A:000A` 是卡96 固件；`2E8A:0005` 多半是 MicroPython，"
+                 "PONG 不来先查固件；`2E8A:0003` 是 BOOTSEL，不能跑协议。")
+    lines.append("")
+    lines.append(f"## 时间预算：{budget_min:g} 分钟（硬约束，超时记 SKIP 跳下一段）")
+    lines.append("")
+    lines.append("| 顺序 | 段 | 分钟 | 备注 |")
+    lines.append("|---|---|---|---|")
+    for index, name, minutes in PICO30_SEGMENTS:
+        note = ""
+        if index == 1 and skip_peripherals:
+            note = "步骤 5/6 标「待外设」，不强行凑"
+        if index == -2:
+            note = "前面超时的段用 `--only N` 补跑；补不了就如实记录"
+        lines.append(f"| {index if index >= 0 else '—'} | {name} | {minutes} | {note} |")
+    lines.append("")
+    lines.append("## 会话内口径")
+    lines.append("")
+    lines.append("- 无真实被控对象时，阶跃只观察 OUT/PV 走仿真植物或悬空 ADC，报告标"
+                 "「无真实被控对象，阶跃为开环演示」，不当闭环 PASS；")
+    lines.append("- 第 3 段 IMC 只到 OBSERVED（卡68 口径），低置信模型默认不下发；")
+    lines.append("- 第 4 段 RESET 的 PONG 必须是 IDLE，随后 RUNNING / STEPPING 要出现；")
+    lines.append("- 第 8 步由人断电 10 s 再上电，脚本只比对参数是否恢复；")
+    lines.append("- 任何一段失败/超时：记录后继续，收尾出报告与 defects 草稿，不用重试掩盖。")
+    lines.append("")
+    lines.append("## 验收（报告里能逐条对上的）")
+    lines.append("")
+    lines.append("- 首联复核 PASS（PONG fw_ver / PID_ACK / 遥测节拍）；")
+    lines.append("- 阶跃考卷 CSV 产出（或如实写「无外设，未取得」）；")
+    lines.append("- IMC OBSERVED 记录；PONG IDLE 三态确认；掉电恢复判定；")
+    lines.append("- 原始数据归档 `docs/telemetry/<date>/`，报告回填 `docs/bringup.md` 主表。")
+    return "\n".join(lines)
+
+
 def _telemetry_rows(frames: Sequence[Tuple[float, Frame]],
                     zero: Optional[float] = None) -> List[dict]:
     rows = []
@@ -630,7 +737,9 @@ class Session:
                  sp0: float = 32.0, sp1: float = 40.0, sp2: float = 32.0,
                  baseline_s: float = 60.0, hold_s: float = 240.0,
                  tail_s: float = 60.0, telemetry_s: float = 20.0,
-                 imc_step: float = 5.0, imc_hold_s: float = 180.0) -> None:
+                 imc_step: float = 5.0, imc_hold_s: float = 180.0,
+                 carrier: str = "", budget_s: float = 0.0,
+                 skip_peripherals: bool = False) -> None:
         self.link = link
         self.ask = ask
         self.say = say
@@ -648,12 +757,18 @@ class Session:
         self.baseline_s, self.hold_s, self.tail_s = baseline_s, hold_s, tail_s
         self.telemetry_s = telemetry_s
         self.imc_step, self.imc_hold_s = imc_step, imc_hold_s
+        self.carrier = carrier
+        self.budget_s = float(budget_s or 0.0)
+        self.deadline: Optional[float] = None
+        self.skip_peripherals = bool(skip_peripherals)
 
         self.stamp = time.strftime("%Y%m%d_%H%M%S")
         if rehearsal:
             self.mode = "非真机（TCP 全流程预演，固定短时；仅验证脚本与判定）"
         else:
             self.mode = "真机" if real_machine else "非真机（TCP 离线模拟器，仅验证脚本）"
+        if carrier:
+            self.mode = f"{self.mode}｜载体：{carrier}"
         self.state: dict = {
             "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "mode": self.mode,
@@ -767,6 +882,26 @@ class Session:
                  f"PID {'已恢复' if restored['pid'] else '未回滚'}")
         return restored
 
+    def _budget_left(self) -> Optional[float]:
+        """剩余秒数；没设预算返回 None（不限制）。"""
+        if self.deadline is None:
+            return None
+        return self.deadline - time.monotonic()
+
+    def _skip_for_budget(self, index: int) -> dict:
+        """预算用尽：记 SKIP 行，不执行该段；报告里能看出是"没时间"不是"失败"。"""
+        name = f"{index} {SEGMENTS[index]}"
+        row = _result(name, "SKIP",
+                      f"时间预算用尽（--budget-min {self.budget_s / 60:g}）：本段未执行",
+                      "另开一次会话用 --only 补跑；不要把 SKIP 写成失败或通过")
+        self._record(name, {"result": row, "budget_skipped": True})
+        self.state.setdefault("segments", {})[str(index)] = {
+            "status": "SKIP", "budget_skipped": True, "rows": [row],
+        }
+        self.say(f"  !! 预算用尽，第 {index} 段（{SEGMENTS[index]}）跳过未执行")
+        self._save()
+        return row
+
     # ---- 第 0 段 --------------------------------------------------------- #
 
     def preflight(self) -> bool:
@@ -848,8 +983,12 @@ class Session:
                                 "确认后重跑 --only 1"))
             rows.append(base.step4_telemetry(self.link, self.telemetry_s))
 
-        sensor = self._choice("  第 5 步需要传感器/可改变的被测量，具备吗？(y/n，默认 n)",
-                              ("y", "n"), "n") == "y"
+        if self.skip_peripherals:
+            sensor = False
+            self.say("  第 5 步：按 --skip-peripherals 标「待外设」（Pico 裸板没有传感器）")
+        else:
+            sensor = self._choice("  第 5 步需要传感器/可改变的被测量，具备吗？(y/n，默认 n)",
+                                  ("y", "n"), "n") == "y"
         if sensor:
             verdict = self.wizard.step5()
             self._sync_wizard()
@@ -859,7 +998,11 @@ class Session:
             rows.append(_result("5 反馈 PV", "SKIP", "无传感器/无可改变被测量，未执行",
                                 "接传感器后用 --only 1 重跑（卡59 已确认当前无硬件）"))
 
-        if allow:
+        if self.skip_peripherals:
+            rows.append(_result("6 输出 OUT", "SKIP",
+                                "Pico 裸板无执行器/负载，按 --skip-peripherals 标「待外设」",
+                                "接执行器后重跑 --only 1；不要用 GPIO 空转冒充 OUT 验证"))
+        elif allow:
             verdicts = self.wizard.step6()
             self._sync_wizard()
             self._drain_wizard_steps()
@@ -1098,6 +1241,18 @@ class Session:
         lines.append(f"- 生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
         lines.append(f"- 模式：**{self.mode}**")
         lines.append(f"- 链路：`{getattr(self.link, '_name', '') or '未记录'}`")
+        if self.carrier:
+            lines.append(f"- 载体：{self.carrier}")
+            if self.real_machine and ("Pico" in self.carrier or "pico" in self.carrier):
+                lines.append("- 波特率：`115200` **名义值**（USB CDC 没有真实波特率，"
+                             "上位机设什么都通，不要用它判断链路质量）")
+        budget = state.get("budget") or {}
+        if budget:
+            seg_skips = [k for k, v in state.get("segments", {}).items()
+                         if isinstance(v, dict) and v.get("budget_skipped")]
+            lines.append(f"- 时间预算：{budget.get('minutes', 0):g} 分钟"
+                         f"（{budget.get('started_at', '')} 起）；"
+                         f"因预算跳过段：{('、'.join(seg_skips) if seg_skips else '无')}")
         lines.append(f"- 操作人：{self.operator or '无（未填写）'}")
         lines.append(f"- 会话文件：`{self.session_file or '未指定'}`")
         lines.append(f"- 前置：{json.dumps(current, ensure_ascii=False)}")
@@ -1279,13 +1434,28 @@ class Session:
             self._save()
             return 2
 
+        if self.budget_s > 0:
+            self.deadline = time.monotonic() + self.budget_s
+            self.state["budget"] = {
+                "minutes": round(self.budget_s / 60.0, 2),
+                "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "note": "硬约束：每段开始前查剩余时间，超时记 SKIP 跳下一段",
+            }
+            self._save()
+
         for index in self.only:
             if index == 0:
                 continue  # 前置已在上面执行并记录
             if index not in SEGMENTS:
                 self.say(f"  !! 忽略未知段 {index}（只认 {sorted(SEGMENTS)}）")
                 continue
+            left = self._budget_left()
+            if left is not None and left <= 0:
+                self._skip_for_budget(index)
+                continue
             self.say(f"\n===== 第 {index} 段：{SEGMENTS[index]} =====")
+            if left is not None:
+                self.say(f"  预算剩余 {left / 60:.1f} 分钟")
             try:
                 if index == 1:
                     rows = self.segment_bringup()
@@ -1415,7 +1585,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--telemetry", type=float, default=20.0, help="第 4 步采多久")
     parser.add_argument("--imc-step", type=float, default=5.0)
     parser.add_argument("--imc-hold", type=float, default=180.0)
+    parser.add_argument("--pico", action="store_true",
+                        help="卡97：按 VID:PID=2E8A 自动挑唯一的 Pico USB CDC（不猜多个）")
+    parser.add_argument("--budget-min", type=float, default=0.0,
+                        help="整场时间预算（分钟）；0=不限。每段前查剩余，超时记 SKIP 跳下一段")
+    parser.add_argument("--skip-peripherals", action="store_true",
+                        help="第 5/6 步直接标「待外设」不询问（Pico 裸板）")
+    parser.add_argument("--profile", choices=["pico30"],
+                        help="pico30：30 分钟预算 + SP 32→36 + 缩短保持段的保守口径")
+    parser.add_argument("--check-plan", action="store_true",
+                        help="只打印计划（载体/端口/预算/段序），不连链路、不发帧")
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    # --profile 只改"用户没显式传"的那些默认值（用 parser 默认值做哨兵）。
+    if args.profile == "pico30":
+        for key, value in PICO30_PROFILE.items():
+            attr = {"sp0": "sp0", "sp1": "sp1", "sp2": "sp2", "baseline": "baseline",
+                    "hold": "hold", "tail": "tail", "telemetry": "telemetry",
+                    "imc_step": "imc_step", "imc_hold": "imc_hold",
+                    "budget_min": "budget_min"}[key]
+            current = getattr(args, attr)
+            if current == parser.get_default(attr):
+                setattr(args, attr, value)
 
     if args.card:
         text = build_plug_in_card()
@@ -1446,6 +1637,38 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     real = not bool(args.tcp)
     if not real and not args.port:
         args.port = None
+
+    carrier = ""
+    if args.pico:
+        if not real:
+            # 卡97 干跑：CDC 端口与名义波特率在 TCP 下不参与，只验 Pico 口径与判定，
+            # 报告必须写清"CDC 未参与"，不能当成 Pico 真机证据。
+            carrier = "Pico（TCP 干跑：CDC 端口/名义波特率未参与，只验口径）"
+            print("--pico + --tcp：按 Pico 口径干跑，CDC 端口与波特率不参与。")
+        else:
+            carrier = "Pico（RP2040 USB CDC，VID:PID=2E8A:xxxx）"
+        if not real:
+            print(f"波特率 {args.baud} 在干跑里只是占位。")
+        elif not args.port:
+            chosen, reason = pick_pico_port(pico_ports())
+            if not chosen:
+                print(f"Pico 端口没定下来：{reason}")
+                for row in port_identities():
+                    print(f"  {row}")
+                print("可用 --port 显式指定，或把多余的 Pico 拔掉后重试。")
+                return 2
+            args.port = chosen["device"]
+            print(f"Pico CDC：{chosen['device']}（2E8A:{chosen['pid']:04X}，{chosen['role']}）")
+            if chosen["pid"] != 0x000A:
+                print(f"  !! 卡96 固件口径是 2E8A:000A，当前 0x{chosen['pid']:04X}"
+                      f"（{chosen['role']}）：PONG 不来先确认烧的是哪个固件，别先怀疑接线。")
+        if real:
+            print(f"波特率 {args.baud} 是**名义值**（USB CDC 没有真实波特率，设什么都通）。")
+
+    if args.check_plan:
+        print(build_pico_plan(args.port, args.baud, args.budget_min,
+                              args.skip_peripherals))
+        return 0
 
     try:
         ask = _RehearsalAnswers() if args.rehearsal else _load_answers(
@@ -1484,6 +1707,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         baseline_s=args.baseline, hold_s=args.hold, tail_s=args.tail,
         telemetry_s=args.telemetry, imc_step=args.imc_step,
         imc_hold_s=args.imc_hold,
+        carrier=carrier,
+        budget_s=args.budget_min * 60.0,
+        skip_peripherals=args.skip_peripherals,
     )
     try:
         return session.run()

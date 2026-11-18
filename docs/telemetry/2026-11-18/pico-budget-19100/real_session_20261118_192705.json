@@ -1,0 +1,69 @@
+{
+  "created_at": "2026-11-18 19:27:05",
+  "mode": "非真机（TCP 离线模拟器，仅验证脚本）｜载体：Pico（TCP 干跑：CDC 端口/名义波特率未参与，只验口径）",
+  "operator": "干跑",
+  "rehearsal": false,
+  "original": {},
+  "current": {
+    "pong": true,
+    "fw_ver": 2,
+    "fw_major": 0,
+    "fw_minor": 2,
+    "status": 1,
+    "sp": 25.0,
+    "pv": 19.259136199951172,
+    "out": 21.15214729309082,
+    "frames": 59,
+    "t_wall": "2026-11-18 19:27:08"
+  },
+  "segments": {
+    "4": {
+      "status": "OBSERVED",
+      "trace": [
+        {
+          "name": "RESET",
+          "status": 0,
+          "raw": "0200"
+        },
+        {
+          "name": "PING-after-reset（首拍后）",
+          "status": 1,
+          "raw": ""
+        },
+        {
+          "name": "PING-after-step-start",
+          "status": 2,
+          "raw": ""
+        },
+        {
+          "name": "PING-after-step-stop",
+          "status": 1,
+          "raw": ""
+        }
+      ],
+      "step_events": [
+        [
+          24900.232,
+          1
+        ]
+      ]
+    }
+  },
+  "artifacts": {
+    "frames": "docs\\telemetry\\2026-11-18\\pico-budget-19100\\real_session_frames_20261118_192705.jsonl",
+    "telemetry": "docs\\telemetry\\2026-11-18\\pico-budget-19100\\real_session_telemetry_20261118_192705.csv",
+    "steps": "docs\\telemetry\\2026-11-18\\pico-budget-19100\\real_session_steps_20261118_192705.jsonl",
+    "report": "docs\\telemetry\\2026-11-18\\pico-budget-19100\\real_session_report_20261118_192705.md"
+  },
+  "session_file": "docs\\telemetry\\2026-11-18\\pico-budget-19100\\real_session_20261118_192705.json",
+  "updated_at": "2026-11-18 19:27:08",
+  "budget": {
+    "minutes": 0.01,
+    "started_at": "2026-11-18 19:27:08",
+    "note": "硬约束：每段开始前查剩余时间，超时记 SKIP 跳下一段"
+  },
+  "restored": {
+    "sp": true,
+    "pid": false
+  }
+}
