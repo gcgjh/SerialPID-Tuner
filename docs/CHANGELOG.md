@@ -34,6 +34,17 @@ B-01 / B-05 两项体验缺口收进版本历史。按用户决策**不挂 GitHu
   卡88 收口后再从干净 HEAD `dbab4b6` 重打终包（`bca560f`），复跑 **PASS（硬红 0 / 软黄 0）**。
   抓取 → 修好 → 通过闭环成立，事实记入脚本 docstring，**不作永久豁免**。
 
+### Added（真机会话预演加固，2026-11-18，卡94）
+
+- `tools/real_session.py` 内置 `STEP_GUIDE` / `FAILURE_CHECKS`：每步固化
+  “模拟器可预验 / 真机专属 / 失败先查三条”，FAIL 时打印并写入报告与缺陷草稿。
+- 新增 `--rehearsal`：必须配 `--tcp`，固定短时 2/4/1/3/3 s、按提示语义自动回答、
+  全五段跑；新增 `--card PATH`：生成一页 `docs/PLUG_IN_CARD.md`。
+- 2026-11-18 18:31 `fake_mcu.py --port 19094` + `--rehearsal`：**退出码 0**，五段全走；
+  段 1 的 1/5/6/8 SKIP、2/3/4/7 OBSERVED；段 2 220 行、段 3 260 样本、
+  段 4 `IDLE→RUNNING→STEPPING→RUNNING`。证据 `docs/telemetry/2026-11-18/rehearsal-19094/`。
+- 边界：模拟器口径 PASS/OBSERVED ≠ 真机 PASS；第 5/6/8 步及段 2/3/4 物理部分仍只能插板确认。
+
 ### Changed（exe 重打，2026-11-18，卡86）
 
 - 旧 exe 停在 11-17 22:24，落后 `param_panel` / `messages` 等已提交源码 30.2 min；

@@ -14,6 +14,7 @@
 | 用这个上位机调 PID | [user_guide.md](user_guide.md) | 用户手册：五分钟上手、内置模拟器调参实战、界面速查、术语表、常见问题 |
 | 想知道某功能写没写进文档 | [FEATURES.md](FEATURES.md) | 功能—文档对照清单：已写 / 缺失 / 描述过时，三份主文档逐项对齐 |
 | 手上有板子，从零上电联调 | [bringup.md](bringup.md) | 八步自测、CubeMX 配置对照、故障排查树 |
+| 板子已插上，照一页纸走完 | [PLUG_IN_CARD.md](PLUG_IN_CARD.md) | 插板前 60 秒、五段顺序与预计、真机专属项、每步失败先查三条 |
 | 接线怎么接、引脚怎么对 | [wiring.md](wiring.md) | USART1 接线表、电平注意事项、[接线示意图](images/wiring-usb-ttl.png) |
 
 ## 协议与接口

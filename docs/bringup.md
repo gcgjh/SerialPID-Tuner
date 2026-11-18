@@ -903,6 +903,54 @@ SKIP，不消耗答案。
   用 `python tools/real_session.py --port COM5` 跑一小时五段。卡89 只做核实与准备，
   没有打开 COM、没有发帧、没有烧录；历史干跑仍只算 OBSERVED/SKIP，不能贴进 §8.3。
 
+**2026-11-18 18:31 预演加固（卡 94）**
+
+- `tools/real_session.py` 新增 `STEP_GUIDE` / `FAILURE_CHECKS`：每一步固化
+  “模拟器能预验什么 / 真机专属什么 / 失败先查哪三条”；FAIL 时脚本打印三条先查，
+  报告与 `real_session_defects_*.md` 同步带出。新增 `--rehearsal`（必须配 `--tcp`，
+  固定短时 2/4/1/3/3 s、按提示语义自动回答）和 `--card`（生成一页插板卡）。
+- 预演（`tools/fake_mcu.py --port 19094` + `--rehearsal`）**退出码 0**，五段全走：
+  段 1 的 1/5/6/8 为 SKIP、2/3/4/7 为 OBSERVED；段 2 220 行 CSV；段 3 260 样本，
+  `low_confidence` 下仍完成下发与录制；段 4 `IDLE → RUNNING → STEPPING → RUNNING`。
+  证据归档 `docs/telemetry/2026-11-18/rehearsal-19094/`。
+- 真机专属：第 5 步捏热敏/挡光/移动被测量、第 6 步示波器/万用表测 PWM、
+  第 8 步断电重启看 NVM；段 2/3/4 的真实对象响应与真实固件 RESET 后 IDLE 也只能在真机确认。
+  TCP 预演只证明命令序列、协议字节和判定逻辑走通，**预演 PASS/OBSERVED ≠ 真机 PASS**。
+- 本次仍 0 串口，没有打开 COM、没有发真机帧、没有烧录；预演结果不能贴进 §8.3。
+
+### 8.6 插板执行卡与预演口径（卡 94）
+
+一页纸：**`docs/PLUG_IN_CARD.md`**。由 `python tools/real_session.py --card docs/PLUG_IN_CARD.md`
+生成；改 `STEP_GUIDE` 后重新生成，不要手改卡片。
+
+插板当天顺序：0 前置 5 min → 1 八步 20 min（1–4/7 自动，5/6/8 手动）→ 2 阶跃考卷 10 min
+→ 3 IMC 10 min → 4 PONG 5 min；总计 **50–60 min**。真机命令：
+
+```bash
+python tools/real_session.py --port COMx
+```
+
+无板预演（固定短时、自动回答、五段全跑）：
+
+```bash
+python tools/fake_mcu.py --port 19094
+python tools/real_session.py --tcp 127.0.0.1:19094 --rehearsal \
+  --out docs/telemetry/<日期>/rehearsal-19094
+```
+
+**模拟器可预验 vs 真机专属**
+
+| 项 | 模拟器可预验 | 真机专属 |
+| --- | --- | --- |
+| 第 2/3/4/7 步 | PONG/ACK/20 Hz 帧序列、STEP 状态机、指标计算 | 真实中断、调度抖动、传感器/执行器响应 |
+| 第 5 步 | 不能预演物理 PV | 捏热敏/挡光/移动，PV 方向与噪声 |
+| 第 6 步 | 不能预演驱动侧 | 示波器测 1 kHz / 50% / 3.3 V，驱动侧动作 |
+| 第 8 步 | 不能断电，模拟器状态在内存 | 写 NVM→断电→上电→读回 |
+| 段 2/3/4 | CSV 时序、IMC 数学链、PONG 三态字节 | 真实对象阶跃/IMC 响应、真实固件 RESET 后 IDLE |
+
+失败分支：每步三条已进脚本 `STEP_GUIDE`，报告中有“失败分支预案”表；
+完整三层排查树仍以本文 §6 为准。预演只降低“未知”，不替代真机验收。
+
 
 ---
 

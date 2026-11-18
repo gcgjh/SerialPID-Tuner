@@ -48,6 +48,14 @@
     python tools/real_session.py --tcp 127.0.0.1:19023 \
         --baseline 3 --hold 8 --tail 3 --out %TEMP%\real_session
 
+    # 卡94 全流程预演：必须配 --tcp；自动回答、固定短时、五段全跑
+    python tools/fake_mcu.py --port 19094
+    python tools/real_session.py --tcp 127.0.0.1:19094 --rehearsal \
+        --out docs/telemetry/2026-11-18/rehearsal-19094
+
+    # 生成/刷新插板执行卡（不连链路）
+    python tools/real_session.py --card docs/PLUG_IN_CARD.md
+
 产物（默认 ``docs/telemetry/<YYYY-MM-DD>/``）：
 
 * ``real_session_frames_<时间>.jsonl``：全段原始收发帧；
@@ -105,6 +113,225 @@ SEGMENTS: Dict[int, str] = {
 STATUS_ORDER = {"SKIP": 0, "OBSERVED": 1, "PASS": 2, "WARN": 3, "FAIL": 4}
 IDLE_LABELS = {0: "IDLE", 1: "RUNNING", 2: "STEPPING"}
 
+# 卡94：把"哪些能在 TCP 预演、哪些必须真机、失败先查什么"固化成数据，
+# 报告、插板卡和 FAIL 提示都从这里取，避免文档与脚本各写一份。
+STEP_GUIDE: List[dict] = [
+    {
+        "step": "0 前置",
+        "scope": "模拟器可预验",
+        "sim": "PONG、遥测、SP/PV/OUT 可读",
+        "real": "真实端口、板号、固件版本",
+        "checks": [
+            "端口/波特率选错：按 VID:PID 认 CH340，不按旧 COM 号",
+            "无 PONG：固件没跑或复位异常；先看板子是否在启动",
+            "有 PONG 无遥测：第 4 步节拍或上报路径未跑起来",
+        ],
+    },
+    {
+        "step": "1 UART 回环",
+        "scope": "真机专属",
+        "sim": "TCP 无 TX-RX 短接，不能预演",
+        "real": "USB-TTL TX/RX 交叉 + GND 共地，手工短接回环",
+        "checks": [
+            "TX/RX 没交叉或 GND 没共地（只接两根信号线）",
+            "端口选错：CH340 与板载 ST-Link 虚拟串口同名时最容易错",
+            "固件没执行到 HAL_UART_Receive_IT（初始化前 HardFault/中断未使能）",
+        ],
+    },
+    {
+        "step": "2 心跳 PONG",
+        "scope": "模拟器可预验",
+        "sim": "PING→PONG、CRC、fw_ver/status 字节",
+        "real": "真实固件版本与中断收发路径",
+        "checks": [
+            "CRC 范围错（应覆盖 LEN+TYPE+PAYLOAD，不含帧头帧尾）",
+            "在中断里解析/打印，字节被吃掉或帧拼不起来",
+            "USART1 中断被更高频中断压住，ORE 溢出表现为能发不能收",
+        ],
+    },
+    {
+        "step": "3 参数下发 ACK",
+        "scope": "模拟器可预验",
+        "sim": "PID_SET→ACK 回显与越界拒绝",
+        "real": "真实应用层量程、限幅与回写",
+        "checks": [
+            "收不到 ACK：send_frame 忙/超时，或主循环没跑到 pid_app_poll",
+            "ACK 数值差一点：上位机 float32→float64 往返后不能用相等比较",
+            "越界值没被拒：界面与固件量程判据不一致，两边要一起改",
+        ],
+    },
+    {
+        "step": "4 遥测节拍",
+        "scope": "模拟器可预验",
+        "sim": "20 Hz 帧序列、t_ms 单调、帧计数",
+        "real": "真实调度抖动、ORE 与长任务阻塞",
+        "checks": [
+            "帧率明显偏低：主循环有 >50 ms 阻塞（HAL_Delay/长 printf/Flash 擦写）",
+            "帧率忽高忽低：PID_CTRL_PERIOD_MS 被改，或 SysTick/TIM6 时基配错",
+            "偶发缺帧：HAL_UART_Transmit 20 ms 超时失败，低波特率/长帧下改 DMA",
+        ],
+    },
+    {
+        "step": "5 反馈 PV",
+        "scope": "真机专属",
+        "sim": "无传感器/ADC，不能预演物理 PV",
+        "real": "接传感器，捏热敏/挡光/移动被测量，PV 方向正确、噪声 <1% FS",
+        "checks": [
+            "PV 差固定倍数/偏移：PV_SCALE/PV_OFFSET 还是 0..4095→0..100 占位",
+            "PV 恒定或满量程：ADC 通道与引脚不对应，或引脚没设 Analog",
+            "读数偏低且不稳：采样时间太短、源阻抗高，采样保持电容充不满",
+        ],
+    },
+    {
+        "step": "6 输出 OUT",
+        "scope": "真机专属",
+        "sim": "无 PWM/执行器，不能预演驱动侧",
+        "real": "示波器/万用表测 PWM 1 kHz、50%±0.5%、3.3 V 与驱动侧",
+        "checks": [
+            "ACK 有但引脚没波形：只调 MX_TIM3_Init，没调 HAL_TIM_PWM_Start",
+            "占空比反了：驱动低有效，bsp_write_output 需要取反",
+            "波形有但不动作：驱动供电缺失、功率地/逻辑地未共地、栅极没到阈值",
+        ],
+    },
+    {
+        "step": "7 闭环阶跃",
+        "scope": "模拟器可预验 + 真机确认",
+        "sim": "STEP 状态机、SP 叠加、指标计算与事件顺序",
+        "real": "真实对象响应形态、超调/调节时间/稳态误差",
+        "checks": [
+            "SP 不动：amplitude 被限幅，或上位机与固件阶跃字段不一致",
+            "PV 不动但 OUT 在变：第 5 步传感器或第 6 步执行器没接通",
+            "指标区空着：PV 噪声太大/采样点太少，先看第 4 步帧率",
+        ],
+    },
+    {
+        "step": "8 掉电重启",
+        "scope": "真机专属",
+        "sim": "模拟器状态在进程内存，不能断电",
+        "real": "写 NVM→等 5 s→断电→上电→读回 SP；不拿内存冒充 Flash",
+        "checks": [
+            "io.nvm_load/io.nvm_save 仍是 NULL，示例默认没挂 NVM",
+            "存放地址落在程序区或被链接脚本占用，擦写把代码擦了",
+            "CRC/魔数不过被当空 Flash，静默回默认参数（参数看起来丢了）",
+        ],
+    },
+    {
+        "step": "2 阶跃考卷",
+        "scope": "模拟器可预验 + 真机确认",
+        "sim": "SP 32→40→32、CSV 列名、时序与两次阶跃完整",
+        "real": "真实对象阶跃响应；模拟器数字不能贴 §8.3",
+        "checks": [
+            "阶跃不下发：STEP_START 字段/长度与固件协议不一致",
+            "CSV 空或列缺：链路断开、out 目录不可写或采集提前退出",
+            "两次阶跃不完整：hold/tail 太短，先加 --hold 覆盖对象时间常数",
+        ],
+    },
+    {
+        "step": "3 IMC 验证",
+        "scope": "模拟器可预验 + 真机确认",
+        "sim": "辨识→IMC→下发→录制→OBSERVED 全链路",
+        "real": "真实对象模型与响应；卡 68 口径最高只到 OBSERVED",
+        "checks": [
+            "辨识 not_identifiable：hold 没覆盖对象时间常数，回第 2 段加 --hold",
+            "下发无 ACK：PID_SET 被拒/量程不符，先看 ERROR 帧",
+            "响应无变化：SP 被限幅或对象未接通，先回第 5/6 步",
+        ],
+    },
+    {
+        "step": "4 PONG.status 三态",
+        "scope": "模拟器可预验 + 真机确认",
+        "sim": "RESET/PING/STEP 的 PONG.status 字节序列",
+        "real": "真实固件 RESET 后必须回 IDLE，不能拿 STEP_EVENT 冒充",
+        "checks": [
+            "RESET 后仍回 RUNNING：固件还是 B-01 之前版本，需重烧",
+            "三态缺 STEPPING：STEP_START 未执行或事件在 1 s 内被漏采",
+            "PONG 完全不应答：链路/固件没跑，先回第 2 步",
+        ],
+    },
+]
+FAILURE_CHECKS: Dict[str, List[str]] = {row["step"]: row["checks"] for row in STEP_GUIDE}
+
+
+def failure_hints(step: str) -> List[str]:
+    """返回该步的三条失败先查；未收录返回空列表（不编）。"""
+    return list(FAILURE_CHECKS.get(step, []))
+
+
+def build_plug_in_card() -> str:
+    """生成一页纸插板执行卡；--card 落盘，报告口径与 STEP_GUIDE 同源。"""
+    lines = [
+        "# 插板执行卡（一页）",
+        "",
+        "> 卡94 · 真机离线准备。**模拟器口径 PASS ≠ 真机 PASS**；预演只验证脚本、"
+        "协议和判定，物理量仍以插板实测为准。",
+        "",
+        "## 插板前 60 秒",
+        "",
+        "- 只接 3.3 V TTL：TX/RX 交叉、GND 共地；不要直连 RS232/5 V。",
+        "- 端口按 VID:PID 认板子（CH340 常见 `1A86:7523`），不按上次 COM 号。",
+        "- 先记当前 SP 与原 PID 增益；第 3 段会覆盖 PID，没记就不能自动回滚。",
+        "- 第 3/6/7 步会写 PID/SP、驱动执行器：人手远离、周围无杂物、驱动供电正常。",
+        "",
+        "## 固定命令",
+        "",
+        "```bash",
+        "# 真机：一次跑五段（约 50–60 分钟）",
+        "python tools/real_session.py --port COMx",
+        "",
+        "# 无板预演：先起模拟器，再全流程短时跑",
+        "python tools/fake_mcu.py --port 19094",
+        "python tools/real_session.py --tcp 127.0.0.1:19094 --rehearsal \\",
+        "  --out docs/telemetry/<日期>/rehearsal-19094",
+        "```",
+        "",
+        "## 顺序与判定",
+        "",
+        "预计：0 前置 5 min → 1 八步 20 min → 2 阶跃考卷 10 min → 3 IMC 10 min "
+        "→ 4 PONG 5 min；总计 **50–60 min**。八步里 1–4/7 自动，5/6/8 要人动手。",
+        "",
+        "| 步 | 谁做 | 模拟器能预验 | 真机才验 | 失败先查三条 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for row in STEP_GUIDE:
+        if row["step"] in ("2 阶跃考卷", "3 IMC 验证", "4 PONG.status 三态"):
+            # 段 2/3 与 PONG 三态放到后面的加跑表；八步表保留 1–8。
+            continue
+        who = "自动" if row["step"] in ("0 前置", "2 心跳 PONG", "3 参数下发 ACK",
+                                          "4 遥测节拍", "7 闭环阶跃") else "手动"
+        checks = "；".join(f"{idx + 1}) {text}" for idx, text in enumerate(row["checks"]))
+        lines.append(f"| {row['step']} | {who} | {row['sim']} | {row['real']} | {checks} |")
+    lines += [
+        "",
+        "### 八步之后加跑三段（同一命令自动执行）",
+        "",
+        "| 段 | 谁做 | 模拟器能预验 | 真机才验 | 失败先查三条 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for row in STEP_GUIDE:
+        if row["step"] in ("2 阶跃考卷", "3 IMC 验证", "4 PONG.status 三态"):
+            checks = "；".join(f"{idx + 1}) {text}" for idx, text in enumerate(row["checks"]))
+            lines.append(f"| {row['step']} | 自动 | {row['sim']} | {row['real']} | {checks} |")
+    lines += [
+        "",
+        "## 判定口径",
+        "",
+        "- 真机五段：每段 PASS/OBSERVED/SKIP 分开记；**PASS+SKIP 不能合成整体 PASS**。",
+        "- 第 5/6/8 步、段 2/3/4 的物理部分为真机专属；TCP 预演只出 OBSERVED/SKIP。",
+        "- 任一段 FAIL 不带走整场；脚本继续下一段，另出 `real_session_defects_*.md`，人工登记 BUGS。",
+        "- 第 3 段 IMC 最高只到 OBSERVED；低置信模型默认不下发，必须人显式回答 `y`。",
+        "- 收尾会回写 SP；原 PID 只有插板前记了三个数才自动回滚。",
+        "",
+        "## 失败时先看哪里",
+        "",
+        "- 完整三层排查树见 `docs/bringup.md` §6；本卡每一步的“失败先查三条”已写进脚本，"
+        "FAIL 时会打印并进报告。",
+        "- 第 1–4 步先保链路/心跳/ACK/节拍；第 5–8 步才谈传感器、执行器、闭环和 NVM。"
+        "前一步不通，后一步的现象一定是假的。",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 
 # --------------------------------------------------------------------------- #
 # 结果与判定（纯函数，单测直接打）
@@ -113,8 +340,12 @@ IDLE_LABELS = {0: "IDLE", 1: "RUNNING", 2: "STEPPING"}
 
 def _result(step: str, status: str, measured: str, diff: str = "无",
             evidence: str = "无") -> dict:
-    return {"step": step, "status": status, "measured": measured,
-            "diff": diff, "evidence": evidence}
+    row = {"step": step, "status": status, "measured": measured,
+           "diff": diff, "evidence": evidence}
+    hints = failure_hints(step)
+    if hints:
+        row["hints"] = hints
+    return row
 
 
 def overall_status(rows: Iterable[dict]) -> str:
@@ -263,9 +494,10 @@ def run_step_capture(link, out_dir: str, stamp: str, sp0: float, sp1: float,
     first = link.collect(3.0)
     zero = first[0][0] if first else time.monotonic()
     if not base._telemetry_stats(first).get("count"):
-        return {"status": "FAIL", "csv": "", "json": "", "rows": 0,
+        return {"step": "2 阶跃考卷", "status": "FAIL", "csv": "", "json": "", "rows": 0,
                 "measured": "3 s 内无遥测，未开始阶跃", "sp_ok": False,
-                "diff": "链路未通：先跑第 0/1 段"}
+                "diff": "链路未通：先跑第 0/1 段",
+                "hints": failure_hints("2 阶跃考卷")}
 
     rows: List[dict] = []
     events: List[dict] = []
@@ -321,8 +553,9 @@ def run_step_capture(link, out_dir: str, stamp: str, sp0: float, sp1: float,
         measured = (f"SP {sp0:g}→{sp1:g}→{sp2:g}，{len(rows)} 行，"
                     f"{rows[-1]['pc_time_s']:.1f}s；CSV={os.path.basename(csv_path)}")
     diff = "无" if status in ("PASS", "OBSERVED") else "SP 未生效或遥测中断；用 --only 2 重跑"
-    return {"status": status, "csv": csv_path, "json": json_path, "rows": len(rows),
-            "measured": measured, "diff": diff, "sp_ok": sp_ok}
+    return {"step": "2 阶跃考卷", "status": status, "csv": csv_path, "json": json_path,
+            "rows": len(rows), "measured": measured, "diff": diff, "sp_ok": sp_ok,
+            "hints": failure_hints("2 阶跃考卷")}
 
 
 # --------------------------------------------------------------------------- #
@@ -393,7 +626,7 @@ class Session:
                  only: Sequence[int] = (0, 1, 2, 3, 4), operator: str = "",
                  port: Optional[str] = None, baud: int = 115200,
                  tcp: Optional[str] = None, session_file: Optional[str] = None,
-                 loopback: bool = False,
+                 loopback: bool = False, rehearsal: bool = False,
                  sp0: float = 32.0, sp1: float = 40.0, sp2: float = 32.0,
                  baseline_s: float = 60.0, hold_s: float = 240.0,
                  tail_s: float = 60.0, telemetry_s: float = 20.0,
@@ -410,17 +643,22 @@ class Session:
         self.tcp = tcp
         self.session_file = session_file
         self.loopback = loopback
+        self.rehearsal = bool(rehearsal)
         self.sp0, self.sp1, self.sp2 = sp0, sp1, sp2
         self.baseline_s, self.hold_s, self.tail_s = baseline_s, hold_s, tail_s
         self.telemetry_s = telemetry_s
         self.imc_step, self.imc_hold_s = imc_step, imc_hold_s
 
         self.stamp = time.strftime("%Y%m%d_%H%M%S")
-        self.mode = "真机" if real_machine else "非真机（TCP 离线模拟器，仅验证脚本）"
+        if rehearsal:
+            self.mode = "非真机（TCP 全流程预演，固定短时；仅验证脚本与判定）"
+        else:
+            self.mode = "真机" if real_machine else "非真机（TCP 离线模拟器，仅验证脚本）"
         self.state: dict = {
             "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "mode": self.mode,
             "operator": operator,
+            "rehearsal": self.rehearsal,
             "original": {},
             "current": {},
             "segments": {},
@@ -439,6 +677,8 @@ class Session:
                 self.say(f"  !! 会话文件读不出来，按新会话继续：{exc}")
         if self.state.get("operator"):
             self.operator = str(self.state["operator"])
+        if self.state.get("rehearsal"):
+            self.rehearsal = True
 
     # ---- 小工具 ---------------------------------------------------------- #
 
@@ -465,6 +705,17 @@ class Session:
             if raw in allowed:
                 return raw
             self.say(f"  只认 {'/'.join(allowed)}（回车={default}）")
+
+    def _announce_hints(self, row: dict) -> None:
+        """FAIL 时把该步的三条先查打印出来；报告里也会带。"""
+        if row.get("status") != "FAIL":
+            return
+        hints = list(row.get("hints") or failure_hints(str(row.get("step", ""))))
+        if not hints:
+            return
+        self.say("  失败先查三条：")
+        for index, hint in enumerate(hints, 1):
+            self.say(f"    {index}) {hint}")
 
     def _sync_wizard(self) -> None:
         """向导重开过链路就把旧链路已采的帧接过去，并让会话指向新链路。"""
@@ -637,6 +888,8 @@ class Session:
                     note = "非真机链路：协议通路成立，但不能当物理 PASS"
                     row["diff"] = note if row.get("diff") == "无" else f"{row.get('diff')}；{note}"
 
+        for row in rows:
+            self._announce_hints(row)
         restored = self._restore()
         for row in rows:
             self._record("1 八步", {"verdict": row, "restored": restored})
@@ -651,6 +904,7 @@ class Session:
         result = run_step_capture(
             self.link, self.out_dir, self.stamp, self.sp0, self.sp1, self.sp2,
             self.baseline_s, self.hold_s, self.tail_s, self.say)
+        self._announce_hints(result)
         self._record("2 阶跃考卷", {"result": result})
         self.state["segments"]["2"] = {
             "status": result["status"], "rows": result["rows"],
@@ -738,6 +992,7 @@ class Session:
         row = _result("3 IMC 验证", "OBSERVED", measured,
                       "卡68 口径只到 OBSERVED：模型仍非验证级，不能写成 PASS",
                       json.dumps(analysis, ensure_ascii=False))
+        self._announce_hints(row)
         self._record("3 IMC", {"analysis": analysis, "metrics": metrics,
                                "rows": len(rows), "result": row})
         self.state["segments"]["3"] = {
@@ -799,6 +1054,7 @@ class Session:
         self.say(f"  {verdict['status']}：{verdict['measured']}")
         if verdict["status"] != "PASS":
             self.say(f"  下一步：{verdict['diff']}")
+        self._announce_hints(verdict)
         self._record("4 PONG", {"trace": trace, "step_events": step_events,
                                 "verdict": verdict})
         self.state["segments"]["4"] = {"status": verdict["status"], "trace": trace,
@@ -811,6 +1067,21 @@ class Session:
     def _report_rows(self) -> dict:
         seg1 = self.state.get("segments", {}).get("1", {}).get("rows", [])
         return {"bringup": seg1}
+
+    def _guide_status(self, step: str) -> str:
+        """报告用：把本次会话状态映射到预演覆盖表。"""
+        if step == "0 前置":
+            return "OBSERVED" if self.state.get("current") else "SKIP"
+        if step == "2 阶跃考卷":
+            return str(self.state.get("segments", {}).get("2", {}).get("status", "SKIP"))
+        if step == "3 IMC 验证":
+            return str(self.state.get("segments", {}).get("3", {}).get("status", "SKIP"))
+        if step == "4 PONG.status 三态":
+            return str(self.state.get("segments", {}).get("4", {}).get("status", "SKIP"))
+        for row in self.state.get("segments", {}).get("1", {}).get("rows", []):
+            if row.get("step") == step:
+                return str(row.get("status", "SKIP"))
+        return "SKIP"
 
     def build_report(self) -> str:
         state = self.state
@@ -844,6 +1115,19 @@ class Session:
                          "不能把模拟器数字贴进 §8.3 的 PASS 行。")
             lines.append("")
 
+        if self.rehearsal:
+            lines.append("## 预演覆盖表（模拟器能验什么 / 插板还要做什么）")
+            lines.append("")
+            lines.append("| 项 | 本次预演 | 模拟器能预验 | 真机专属 |")
+            lines.append("| --- | --- | --- | --- |")
+            for item in STEP_GUIDE:
+                lines.append(f"| {item['step']} | {self._guide_status(item['step'])} | "
+                             f"{item['sim']} | {item['real']} |")
+            lines.append("")
+            lines.append("> 本表是卡94 的预演账本：模拟器口径 PASS/OBSERVED 只证明命令序列、"
+                         "协议字节和判定逻辑走通，**不等于真机物理 PASS**。")
+            lines.append("")
+
         lines.append("## 五张历史卡验收表（一次回填）")
         lines.append("")
         lines.append("| 历史卡 | 验收项 | 判定 | 实测证据 | 人工确认人 / 时间 |")
@@ -872,10 +1156,22 @@ class Session:
         lines.append("| --- | --- | --- | --- |")
         if step_rows:
             for row in step_rows:
+                diff = str(row.get("diff", ""))
+                if row.get("status") == "FAIL" and row.get("hints"):
+                    diff = f"{diff}；先查：{' / '.join(row['hints'])}"
                 lines.append(f"| {row.get('step', '')} | {row.get('status', '')} | "
-                             f"{row.get('measured', '')} | {row.get('diff', '')} |")
+                             f"{row.get('measured', '')} | {diff} |")
         else:
             lines.append("| （未执行） | SKIP | 本次未跑第 1 段 | 用 --only 1 重跑 |")
+        lines.append("")
+
+        lines.append("## 失败分支预案（脚本内置，每步先查三条）")
+        lines.append("")
+        lines.append("| 步 | 先查 1 | 先查 2 | 先查 3 |")
+        lines.append("| --- | --- | --- | --- |")
+        for item in STEP_GUIDE:
+            checks = list(item["checks"]) + ["", "", ""]
+            lines.append(f"| {item['step']} | {checks[0]} | {checks[1]} | {checks[2]} |")
         lines.append("")
 
         lines.append("## 第 2/3/4 段明细")
@@ -916,8 +1212,11 @@ class Session:
                  "> 本文件由 `tools/real_session.py` 自动生成，**没有修改任何产品代码**。", "",
                  "| 段 | 失败项 | 实测 | 差异 / 先查方向 |", "| --- | --- | --- | --- |"]
         for row in fails:
+            diff = str(row.get("diff", ""))
+            if row.get("hints"):
+                diff = f"{diff}；先查：{' / '.join(row['hints'])}"
             lines.append(f"| {row.get('segment', '')} | {row.get('step', '')} | "
-                         f"{row.get('measured', '')} | {row.get('diff', '')} |")
+                         f"{row.get('measured', '')} | {diff} |")
         lines.append("")
         lines.append("请人工审核后登记 `docs/BUGS.md`；会话纪律是只验证与记录，不在本卡修代码。")
         with open(path, "w", encoding="utf-8", newline="") as handle:
@@ -953,10 +1252,12 @@ class Session:
                 if isinstance(row, dict) and row.get("status") == "FAIL":
                     fails.append({"segment": SEGMENTS.get(int(segment), segment), **row})
             if isinstance(payload, dict) and payload.get("status") == "FAIL" and not payload.get("rows"):
-                fails.append({"segment": SEGMENTS.get(int(segment), segment),
-                              "step": SEGMENTS.get(int(segment), segment),
+                segment_name = SEGMENTS.get(int(segment), segment)
+                fails.append({"segment": segment_name,
+                              "step": segment_name,
                               "measured": payload.get("measured", "见报告"),
-                              "diff": payload.get("diff", "见报告")})
+                              "diff": payload.get("diff", "见报告"),
+                              "hints": failure_hints(f"{segment} {segment_name}")})
         defects = self._write_defects(fails)
         if defects:
             artifacts["defects"] = defects
@@ -1037,6 +1338,34 @@ class _Answers:
         return value
 
 
+def rehearsal_answer(prompt: str) -> str:
+    """预演回答：按提示语义返回安全默认，不依赖问题顺序。"""
+    text = prompt or ""
+    if "当前 PID 增益" in text:
+        return ""
+    if "负载安全" in text:
+        return "y"
+    if "传感器" in text:
+        return "n"
+    if "s=跳过" in text:
+        return "s"
+    if "IMC" in text:
+        return "y"
+    if "操作人" in text:
+        return "离线预演"
+    return ""
+
+
+class _RehearsalAnswers:
+    """``--rehearsal`` 的自动回答；每个提示都打印出来，便于留痕。"""
+
+    def __call__(self, prompt: str) -> str:
+        value = rehearsal_answer(prompt)
+        if prompt:
+            print(f"{prompt}{value}")
+        return value
+
+
 def _load_answers(path: str, ask) -> object:
     if not path:
         return ask
@@ -1073,6 +1402,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--answers", help="非交互回答文件（每行一个）")
     parser.add_argument("--operator", default="", help="操作人；写了就不再交互询问")
     parser.add_argument("--loopback", action="store_true", help="第 1 步做 TX-RX 短接回环")
+    parser.add_argument("--rehearsal", action="store_true",
+                        help="卡94 全流程预演：必须配 --tcp，自动回答并固定短时")
+    parser.add_argument("--card", metavar="PATH",
+                        help="生成插板执行卡 markdown 到 PATH（不连链路）")
     parser.add_argument("--sp0", type=float, default=32.0)
     parser.add_argument("--sp1", type=float, default=40.0)
     parser.add_argument("--sp2", type=float, default=32.0)
@@ -1084,13 +1417,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--imc-hold", type=float, default=180.0)
     args = parser.parse_args(list(argv) if argv is not None else None)
 
+    if args.card:
+        text = build_plug_in_card()
+        if args.card == "-":
+            print(text)
+            return 0
+        path = os.path.abspath(args.card)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text + "\n")
+        print(f"插板执行卡已写入：{path}")
+        return 0
+
+    if args.rehearsal:
+        if not args.tcp:
+            print("--rehearsal 必须配 --tcp（先运行 tools/fake_mcu.py）")
+            return 2
+        if args.answers:
+            print("--rehearsal 已内置自动回答，不能再传 --answers")
+            return 2
+        args.operator = args.operator or "离线预演"
+        args.baseline, args.hold, args.tail = 2.0, 4.0, 1.0
+        args.telemetry, args.imc_hold = 3.0, 3.0
+
     only = parse_only(args.only)
+    if args.rehearsal:
+        only = (0, 1, 2, 3, 4)
     real = not bool(args.tcp)
     if not real and not args.port:
         args.port = None
 
     try:
-        ask = _load_answers(args.answers, lambda prompt: input(prompt))
+        ask = _RehearsalAnswers() if args.rehearsal else _load_answers(
+            args.answers, lambda prompt: input(prompt))
     except FileNotFoundError:
         print(f"--answers 文件不存在：{args.answers}")
         return 2
@@ -1120,6 +1479,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         real_machine=real, only=only, operator=args.operator,
         port=args.port, baud=args.baud, tcp=args.tcp,
         session_file=args.session_file, loopback=args.loopback,
+        rehearsal=args.rehearsal,
         sp0=args.sp0, sp1=args.sp1, sp2=args.sp2,
         baseline_s=args.baseline, hold_s=args.hold, tail_s=args.tail,
         telemetry_s=args.telemetry, imc_step=args.imc_step,

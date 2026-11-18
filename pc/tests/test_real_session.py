@@ -176,3 +176,91 @@ def test_session_state_roundtrip(tmp_path):
 
     loaded = json.loads(path.read_text(encoding="utf-8"))
     assert loaded["segments"]["2"]["status"] == "PASS"
+
+
+# --------------------------------------------------------------------------- #
+# 卡94：预演加固 / 真机专属清单 / 失败分支
+# --------------------------------------------------------------------------- #
+
+
+def test_step_guide_covers_all_steps_and_has_three_checks():
+    guide = {row["step"]: row for row in real_session.STEP_GUIDE}
+    required = {
+        "0 前置", "1 UART 回环", "2 心跳 PONG", "3 参数下发 ACK",
+        "4 遥测节拍", "5 反馈 PV", "6 输出 OUT", "7 闭环阶跃",
+        "8 掉电重启", "2 阶跃考卷", "3 IMC 验证", "4 PONG.status 三态",
+    }
+    assert required <= set(guide)
+    for step in required:
+        assert len(guide[step]["checks"]) == 3
+        assert guide[step]["scope"] in {
+            "模拟器可预验", "真机专属", "模拟器可预验 + 真机确认"}
+        assert guide[step]["sim"] and guide[step]["real"]
+
+
+def test_true_machine_only_steps_are_explicit():
+    guide = {row["step"]: row for row in real_session.STEP_GUIDE}
+    for step in ("1 UART 回环", "5 反馈 PV", "6 输出 OUT", "8 掉电重启"):
+        assert guide[step]["scope"] == "真机专属"
+    assert "传感器" in guide["5 反馈 PV"]["real"]
+    assert "示波器" in guide["6 输出 OUT"]["real"]
+    assert "断电" in guide["8 掉电重启"]["real"]
+
+
+def test_failure_hints_are_prefilled_for_every_step():
+    for step in ("2 心跳 PONG", "3 参数下发 ACK", "4 遥测节拍",
+                 "5 反馈 PV", "6 输出 OUT", "7 闭环阶跃",
+                 "8 掉电重启", "2 阶跃考卷", "3 IMC 验证"):
+        hints = real_session.failure_hints(step)
+        assert len(hints) == 3
+        assert all(h.strip() for h in hints)
+    assert real_session.failure_hints("不存在") == []
+
+
+def test_plug_in_card_is_one_page_and_marks_simulation_boundary():
+    text = real_session.build_plug_in_card()
+
+    assert "插板执行卡（一页）" in text
+    assert "模拟器口径 PASS ≠ 真机 PASS" in text
+    assert "50–60 min" in text
+    for step in ("1 UART 回环", "5 反馈 PV", "6 输出 OUT",
+                 "8 掉电重启", "2 阶跃考卷", "3 IMC 验证",
+                 "4 PONG.status 三态"):
+        assert step in text
+    assert "失败先查三条" in text
+
+
+def test_rehearsal_answers_follow_prompt_semantics():
+    assert real_session.rehearsal_answer("当前 PID 增益 Kp Ki Kd（空格分隔）：") == ""
+    assert real_session.rehearsal_answer("负载安全确认？(y/n)") == "y"
+    assert real_session.rehearsal_answer("第 5 步需要传感器吗？(y/n)") == "n"
+    assert real_session.rehearsal_answer("回车=继续 / s=跳过这一步") == "s"
+    assert real_session.rehearsal_answer("下发这组 IMC 参数？(y/n)") == "y"
+    assert real_session.rehearsal_answer("操作人：") == "离线预演"
+
+
+def test_rehearsal_report_has_coverage_table_and_still_no_pass(tmp_path):
+    link = _StubLink(name="tcp://127.0.0.1:19094")
+    session = real_session.Session(
+        link=link, ask=_answers([]), say=lambda *_: None, out_dir=str(tmp_path),
+        real_machine=False, rehearsal=True, session_file=str(tmp_path / "s.json"))
+    session.state["current"] = {"pong": True}
+    session.state["segments"] = {
+        "1": {"status": "OBSERVED", "rows": [
+            {"step": "2 心跳 PONG", "status": "OBSERVED", "measured": "PONG",
+             "diff": "非真机"},
+            {"step": "5 反馈 PV", "status": "SKIP", "measured": "无传感器",
+             "diff": "真机专属"},
+        ]},
+        "2": {"status": "OBSERVED", "rows": 220},
+        "3": {"status": "OBSERVED", "rows": 260},
+        "4": {"status": "OBSERVED", "trace": []},
+    }
+    text = session.build_report()
+
+    assert "预演覆盖表" in text
+    assert "模拟器能预验" in text
+    assert "真机专属" in text
+    assert "模拟器口径 PASS" in text
+    assert "OBSERVED" in text
+    assert "失败分支预案" in text
