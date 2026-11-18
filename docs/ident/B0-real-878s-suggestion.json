@@ -1,0 +1,362 @@
+{
+  "ok": true,
+  "available": true,
+  "writes_device": false,
+  "auto_apply": false,
+  "generated_at": "2026-11-18T18:29:29+0800",
+  "level": "中",
+  "form": "simc",
+  "level_order": [
+    "快",
+    "中",
+    "慢"
+  ],
+  "identify": {
+    "source": "closed_loop",
+    "at": null,
+    "status": "low_confidence",
+    "kind": "FOPDT",
+    "params": {
+      "kind": "FOPDT",
+      "gain": 0.19327424342479627,
+      "tau1_s": 142.00533736687566,
+      "tau2_s": 0.0,
+      "delay_s": 45.35599999999431
+    },
+    "r2": 0.925426,
+    "rmse": 0.064028,
+    "n": 892,
+    "dt_s": 0.986,
+    "smooth": 5,
+    "window": null,
+    "segment": {
+      "source": "closed_loop",
+      "rows": 15148,
+      "duration_s": 878.526,
+      "t_step_s": null,
+      "delta_u": 7.7552,
+      "delta_y": 1.1976,
+      "closed_loop": true,
+      "baseline_end_s": null,
+      "response_end_s": null,
+      "truncated": false,
+      "transient_index": null,
+      "notes": [
+        "无阶跃激励：PID 在环，u 与 y 互相耦合"
+      ]
+    },
+    "reason": "",
+    "notes": [
+      "无阶跃激励：PID 在环，u 与 y 互相耦合",
+      "闭环数据（PID 在环）：参数仅实验性，别直接当开环模型用",
+      "拟合前做了 5 拍滑动平均"
+    ]
+  },
+  "transient": null,
+  "current": {
+    "kp": 3.2,
+    "ki": 0.15,
+    "kd": 0.4,
+    "sp": 32.0,
+    "source": "ack",
+    "age_s": null
+  },
+  "suggestions": {
+    "快": {
+      "level": null,
+      "lam_s": 142.00533736687566,
+      "form": "simc",
+      "params": {
+        "kp": 3.9214863564289413,
+        "ki": 0.027615063131730372,
+        "kd": 0.0,
+        "ti": 142.00533736687566,
+        "td": 0.0
+      },
+      "confidence": "仅供参考（基于低置信模型）",
+      "usable_for_tuning": false,
+      "sensitivity": {
+        "low": {
+          "mode": "PID",
+          "kp": 4.461501327056889,
+          "ki": 0.03141784252468235,
+          "kd": 0.0,
+          "ti": 142.00533736687566,
+          "td": 0.0,
+          "lam": 142.00533736687566,
+          "form": "simc",
+          "source": "imc"
+        },
+        "high": {
+          "mode": "PID",
+          "kp": 3.4980824897725182,
+          "ki": 0.02463345783077929,
+          "kd": 0.0,
+          "ti": 142.00533736687566,
+          "td": 0.0,
+          "lam": 142.00533736687566,
+          "form": "simc",
+          "source": "imc"
+        },
+        "delta": {
+          "ratio": 0.5
+        }
+      },
+      "sensitivity_text": "延迟 ±50%：Kp 4.46 → 3.5；Ti 142 s → 142 s；Kd 0 → 0",
+      "notes": [
+        "模型置信不足：参数只作方向性参考，别直接照抄下发",
+        "SIMC 形式不含微分（Td = 0），等价 PI；需要微分时切到 rivera 形式"
+      ],
+      "simulation": {
+        "sp_step": 10.0,
+        "horizon_s": 1589.6,
+        "overshoot_pct": 0.0,
+        "settling_s": 577.15,
+        "settled": true,
+        "rise_s": 298.35,
+        "ss_error": -0.0001,
+        "saturated": false
+      }
+    },
+    "中": {
+      "level": null,
+      "lam_s": 284.01067473375133,
+      "form": "simc",
+      "params": {
+        "kp": 2.2307506635284446,
+        "ki": 0.015708921262341174,
+        "kd": 0.0,
+        "ti": 142.00533736687566,
+        "td": 0.0
+      },
+      "confidence": "仅供参考（基于低置信模型）",
+      "usable_for_tuning": false,
+      "sensitivity": {
+        "low": {
+          "mode": "PID",
+          "kp": 2.3957028372316653,
+          "ki": 0.01687051262758022,
+          "kd": 0.0,
+          "ti": 142.00533736687566,
+          "td": 0.0,
+          "lam": 284.01067473375133,
+          "form": "simc",
+          "source": "imc"
+        },
+        "high": {
+          "mode": "PID",
+          "kp": 2.0870502550909276,
+          "ki": 0.014696984590790144,
+          "kd": 0.0,
+          "ti": 142.00533736687566,
+          "td": 0.0,
+          "lam": 284.01067473375133,
+          "form": "simc",
+          "source": "imc"
+        },
+        "delta": {
+          "ratio": 0.5
+        }
+      },
+      "sensitivity_text": "延迟 ±50%：Kp 2.4 → 2.09；Ti 142 s → 142 s；Kd 0 → 0",
+      "notes": [
+        "模型置信不足：参数只作方向性参考，别直接照抄下发",
+        "SIMC 形式不含微分（Td = 0），等价 PI；需要微分时切到 rivera 形式"
+      ],
+      "simulation": {
+        "sp_step": 10.0,
+        "horizon_s": 1589.6,
+        "overshoot_pct": 0.0,
+        "settling_s": 1145.45,
+        "settled": true,
+        "rise_s": 616.25,
+        "ss_error": -0.041,
+        "saturated": false
+      }
+    },
+    "慢": {
+      "level": null,
+      "lam_s": 426.016012100627,
+      "form": "simc",
+      "params": {
+        "kp": 1.5587156414573478,
+        "ki": 0.01097645814136093,
+        "kd": 0.0,
+        "ti": 142.00533736687566,
+        "td": 0.0
+      },
+      "confidence": "仅供参考（基于低置信模型）",
+      "usable_for_tuning": false,
+      "sensitivity": {
+        "low": {
+          "mode": "PID",
+          "kp": 1.6374966199497418,
+          "ki": 0.011531232912177189,
+          "kd": 0.0,
+          "ti": 142.00533736687566,
+          "td": 0.0,
+          "lam": 426.016012100627,
+          "form": "simc",
+          "source": "imc"
+        },
+        "high": {
+          "mode": "PID",
+          "kp": 1.4871671090189633,
+          "ki": 0.010472614174894116,
+          "kd": 0.0,
+          "ti": 142.00533736687566,
+          "td": 0.0,
+          "lam": 426.016012100627,
+          "form": "simc",
+          "source": "imc"
+        },
+        "delta": {
+          "ratio": 0.5
+        }
+      },
+      "sensitivity_text": "延迟 ±50%：Kp 1.64 → 1.49；Ti 142 s → 142 s；Kd 0 → 0",
+      "notes": [
+        "模型置信不足：参数只作方向性参考，别直接照抄下发",
+        "SIMC 形式不含微分（Td = 0），等价 PI；需要微分时切到 rivera 形式"
+      ],
+      "simulation": {
+        "sp_step": 10.0,
+        "horizon_s": 1589.6,
+        "overshoot_pct": 0.0,
+        "settling_s": 1589.55,
+        "settled": false,
+        "rise_s": 930.65,
+        "ss_error": -0.2625,
+        "saturated": true
+      }
+    }
+  },
+  "comparison": {
+    "available": true,
+    "current": {
+      "kp": 3.2,
+      "ki": 0.15,
+      "kd": 0.4,
+      "sp": 32.0,
+      "source": "ack",
+      "age_s": null
+    },
+    "default_level": "中",
+    "default": {
+      "kp": {
+        "suggested": 2.2307506635284446,
+        "current": 3.2,
+        "ratio": 0.697,
+        "delta": -0.969249
+      },
+      "ki": {
+        "suggested": 0.015708921262341174,
+        "current": 0.15,
+        "ratio": 0.105,
+        "delta": -0.134291
+      },
+      "kd": {
+        "suggested": 0.0,
+        "current": 0.4,
+        "ratio": 0.0,
+        "delta": -0.4
+      },
+      "verdict": "中档建议 Kp ≈ 当前 0.70×（同一量级）"
+    },
+    "levels": {
+      "快": {
+        "kp": {
+          "suggested": 3.9214863564289413,
+          "current": 3.2,
+          "ratio": 1.225,
+          "delta": 0.721486
+        },
+        "ki": {
+          "suggested": 0.027615063131730372,
+          "current": 0.15,
+          "ratio": 0.184,
+          "delta": -0.122385
+        },
+        "kd": {
+          "suggested": 0.0,
+          "current": 0.4,
+          "ratio": 0.0,
+          "delta": -0.4
+        },
+        "verdict": "快档建议 Kp ≈ 当前 1.23×（同一量级）"
+      },
+      "中": {
+        "kp": {
+          "suggested": 2.2307506635284446,
+          "current": 3.2,
+          "ratio": 0.697,
+          "delta": -0.969249
+        },
+        "ki": {
+          "suggested": 0.015708921262341174,
+          "current": 0.15,
+          "ratio": 0.105,
+          "delta": -0.134291
+        },
+        "kd": {
+          "suggested": 0.0,
+          "current": 0.4,
+          "ratio": 0.0,
+          "delta": -0.4
+        },
+        "verdict": "中档建议 Kp ≈ 当前 0.70×（同一量级）"
+      },
+      "慢": {
+        "kp": {
+          "suggested": 1.5587156414573478,
+          "current": 3.2,
+          "ratio": 0.487,
+          "delta": -1.641284
+        },
+        "ki": {
+          "suggested": 0.01097645814136093,
+          "current": 0.15,
+          "ratio": 0.073,
+          "delta": -0.139024
+        },
+        "kd": {
+          "suggested": 0.0,
+          "current": 0.4,
+          "ratio": 0.0,
+          "delta": -0.4
+        },
+        "verdict": "慢档建议 Kp ≈ 当前 0.49×（明显更保守）"
+      }
+    }
+  },
+  "confidence": {
+    "status": "low_confidence",
+    "label": "仅供参考（基于低置信模型）",
+    "usable_for_tuning": false,
+    "r2": 0.925426,
+    "rmse": 0.064028,
+    "n": 892,
+    "dt_s": 0.986,
+    "smooth": 5
+  },
+  "model": {
+    "k": 0.19327424342479627,
+    "tau": 142.00533736687566,
+    "l": 45.35599999999431,
+    "kind": "FOPDT",
+    "status": "low_confidence",
+    "source": "辨识结果",
+    "notes": []
+  },
+  "warnings": [
+    "模型置信等级：仅供参考（基于低置信模型）（R²=0.9254）——下面的数字只能看方向，别直接照抄下发"
+  ],
+  "notes": [
+    "模型置信不足：参数只作方向性参考，别直接照抄下发",
+    "SIMC 形式不含微分（Td = 0），等价 PI；需要微分时切到 rivera 形式",
+    "报告只是建议：auto_apply=False、writes_device=False；下发请用参数面板或 IMC 页签手动操作",
+    "瞬态检测未执行（本次直接用辨识窗口），链路上不重复跑算法"
+  ],
+  "reason": "",
+  "hint": "先把辨识做成 —— 可用（status=ok）：加长阶跃窗口、减少闭环数据混入、或先做一次开环阶跃测试，再回来生成建议"
+}

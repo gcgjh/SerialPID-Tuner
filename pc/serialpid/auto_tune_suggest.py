@@ -115,16 +115,7 @@ def build_suggestion(
     usable = model.status == "ok"
     report["available"] = True
     report["model"] = model.as_dict()
-    conf = ident.get("confidence") if isinstance(ident.get("confidence"), dict) else {}
-    report["confidence"] = {
-        "status": model.status,
-        "label": label,
-        "usable_for_tuning": usable,
-        "r2": conf.get("r2"),
-        "rmse": conf.get("rmse"),
-        "n": conf.get("n"),
-        "dt_s": conf.get("dt_s"),
-    }
+    report["confidence"] = _confidence_block(ident, model)
 
     advice_by_level = {}
     for name in LEVEL_ORDER:
@@ -141,7 +132,7 @@ def build_suggestion(
         report["notes"] = list(advice_by_level[level].notes)
     else:
         report["warnings"].append(
-            f"模型置信等级：{label}（R²={_fmt(conf.get('r2'), 4)}）——"
+            f"模型置信等级：{label}（R²={_fmt(report['confidence'].get('r2'), 4)}）——"
             "下面的数字只能看方向，别直接照抄下发"
         )
         report["notes"] = list(advice_by_level[level].notes)
@@ -169,19 +160,53 @@ def _unavailable(report: Dict[str, Any], reason: str,
     return report
 
 
+def _confidence_block(ident: Dict[str, Any], model) -> Dict[str, Any]:
+    """归一化置信字段：``IdentResult.to_dict()`` 把 r2/rmse/n/dt 放顶层，
+    只有部分调用方（如旧测试 / API 包装）才给 ``confidence`` 子字典。
+
+    报告不能因为来源形状不同就把真实拟合指标渲染成 ``—``；两处都认，
+    子字典优先，缺的用顶层补。
+    """
+    raw = ident.get("confidence") if isinstance(ident.get("confidence"), dict) else {}
+
+    def pick(key: str) -> Any:
+        value = raw.get(key)
+        return ident.get(key) if value is None else value
+
+    r2 = _finite_or_none(pick("r2"))
+    rmse = _finite_or_none(pick("rmse"))
+    n = _finite_or_none(pick("n"))
+    dt_s = _finite_or_none(pick("dt_s"))
+    return {
+        "status": model.status,
+        "label": CONFIDENCE_LABELS[model.status],
+        "usable_for_tuning": model.status == "ok",
+        "r2": r2,
+        "rmse": rmse,
+        "n": None if n is None else int(n),
+        "dt_s": dt_s,
+        "smooth": ident.get("smooth") if ident.get("smooth") is not None else raw.get("smooth"),
+    }
+
+
 def _ident_block(ident: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """只留报告需要的字段：来源、时间、状态、参数、拟合优度、窗口与数据段。"""
     if not ident:
         return None
     params = ident.get("params") if isinstance(ident.get("params"), dict) else None
+    segment = ident.get("segment") if isinstance(ident.get("segment"), dict) else {}
+    source = ident.get("source") or segment.get("source")
     keep = {
-        "source": ident.get("source"),
+        "source": source,
         "at": ident.get("at"),
         "status": ident.get("status"),
         "kind": ident.get("kind") or ident.get("family"),
         "params": params,
         "r2": (ident.get("confidence") or {}).get("r2"),
         "rmse": (ident.get("confidence") or {}).get("rmse"),
+        "n": ident.get("n"),
+        "dt_s": ident.get("dt_s"),
+        "smooth": ident.get("smooth"),
         "window": ident.get("window"),
         "segment": ident.get("segment"),
         "reason": ident.get("reason"),
@@ -420,6 +445,14 @@ def render_text(report: Dict[str, Any]) -> str:
             row = (comp.get("levels") or {}).get(name)
             if row:
                 compare.append(f"- {row.get('verdict')}")
+                extras = []
+                for key, label in (("ki", "Ki"), ("kd", "Kd")):
+                    diff = row.get(key) or {}
+                    ratio = diff.get("ratio")
+                    if ratio is not None:
+                        extras.append(f"{label} {ratio:.3g}×")
+                if extras:
+                    compare.append(f"  —— 相对当前：{'；'.join(extras)}")
     sections.append(("与当前参数对比", compare))
 
     tail: List[str] = [f"- {note}" for note in (report.get("notes") or [])]
