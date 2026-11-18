@@ -889,6 +889,21 @@ SKIP，不消耗答案。
   含未跟踪的 `pc/tests/test_b13_criterion.py` 6 例；干净树不含，差 6 属预期。
 - `tools/real_session.py` 自 `a0bafc2`（2026-11-08）后无提交改动；本次五段干跑仍退出码 0。
 
+**2026-11-18 17:44:29 复核（卡 89，会话就绪）**
+
+- 串口枚举：项目 venv（pyserial 3.5）只读 `serial.tools.list_ports.comports()` 返回 **0**；
+  `Get-PnpDevice -Class Ports -PresentOnly` 也为 **0**。PnP 里残留的 CH340
+  `COM5/COM12/COM13` 是 `Unknown` 幽灵项，不是 present 设备；ESP32 板仍未插回，
+  H750 的 WCH-Link 也未到位。**P-05 保持 BLOCKED**，见 `docs/BUGS.md`。
+- 会话清单与积压项逐项对照：段 1 覆盖八步 5/6/8（`wizard.step5/6/8`），段 2 覆盖
+  卡66阶跃考卷（SP 32→40→32），段 3 覆盖卡68 IMC（辨识→下发→录制→OBSERVED），
+  段 4 覆盖卡69/B-01 PONG 三态（IDLE→RUNNING→STEPPING）；H750 USART1 可选回烧
+  不在 `real_session.py` 五段内，按设计单列 SKIP。四类积压无遗漏。
+- 分情况结论：板子不在位 → **会话保持“就绪待执行”**，不空转；等主人在场、插板后
+  用 `python tools/real_session.py --port COM5` 跑一小时五段。卡89 只做核实与准备，
+  没有打开 COM、没有发帧、没有烧录；历史干跑仍只算 OBSERVED/SKIP，不能贴进 §8.3。
+
+
 ---
 
 ## 9. ESP32 路线（ESP-IDF 移植，与 H750 并列）

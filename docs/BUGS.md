@@ -124,7 +124,7 @@ B-21 原为卡58 收口时补登的第三条（多文件组合跑的原生 abort
 | P-02 | 硬件选型：芯片型号、晶振、串口引脚、执行器（PWM / 继电器 / 半桥）、传感器接口 | 示例中以预留接口、仿真对象、PWM 占位实现；`docs/wiring.md` 给的是 USART1 通用映射；2026-11-18 复核无硬件方案落盘 | 待硬件方案拍板 |
 | P-03 | 电气与时序实测：UART 中断接收、ORE 溢出恢复、长时运行稳定性、遥测周期抖动 | 仅在主机离线测试覆盖解析与算法逻辑；无示波器 / 逻辑分析仪实测数据；ESP32 的 50 ms 遥测只能算单点首联证据，不能替代本项 | 真机上电后测量 |
 | P-04 | PyInstaller 单文件产物实跑（**PC 侧，不依赖真机**） | 2026-11-18 按现盘复核：`dist/SerialPID-Tuner-v0.2.4.exe` 55,530,705 字节（53.0 MB），SHA-256 `1E87CDAAA0C26934B16FDE5BF3FA15C668F16203E87E261BFD40F63A7D90097F`，FileVersion 0.2.4.0，LastWriteTime 2026-11-17 22:24:19；稳定名 `SerialPID-Tuner.exe` 同字节数同时间；`docs/releases/v0.2.4.md` 记录一致；启动冒烟 3 s 存活、打包自检 8 通过。**本机已验**；干净 Windows 首次运行、杀毒误报、长时驻留仍未验证 | **已从“待真机”分离**：转待干净 PC 环境（干净 Windows / 新建 VM）复测首启、杀软与 ≥4 h 驻留；不再等板子 |
-| P-05 | 上板首联（card34）前置条件 | 2026-11-07 文档记录当次本机零串口（`comports()` 为空、`COM3` 打开报 `FileNotFoundError`、PnP 无 Ports 类也无 `VID_1A86`），八步 0/8 执行，不得记为已验证。清账时（19:15 前后）曾核对到 `COM5`（USB-SERIAL CH340，VID:PID=1A86:7523），但 **19:56 复核 `serial.tools.list_ports.comports()` 又是空的**：该设备已不在（拔线或换口），前置条件回到"需先把板子插上"。八步仍未执行，0/8 状态不变。自动核对工具 `tools/bringup_check.py` 已就绪（离线模拟器干跑通过，非真机；该次干跑同时暴露 B-11 与 B-08）。2026-11-18 13:08 卡85 复核仍 **0** 串口、PnP 无 CH340 / CP210 / FTDI / USB-SERIAL / WCH-Link | 插上目标板后用 `COMx` 按 `docs/bringup.md` §8.2 执行八步并回填实测表；插板前无法闭环 |
+| P-05 | 上板首联（card34）前置条件 | 2026-11-07 文档记录当次本机零串口（`comports()` 为空、`COM3` 打开报 `FileNotFoundError`、PnP 无 Ports 类也无 `VID_1A86`），八步 0/8 执行，不得记为已验证。清账时（19:15 前后）曾核对到 `COM5`（USB-SERIAL CH340，VID:PID=1A86:7523），但 **19:56 复核 `serial.tools.list_ports.comports()` 又是空的**：该设备已不在（拔线或换口），前置条件回到"需先把板子插上"。八步仍未执行，0/8 状态不变。自动核对工具 `tools/bringup_check.py` 已就绪（离线模拟器干跑通过，非真机；该次干跑同时暴露 B-11 与 B-08）。2026-11-18 13:08 卡85 复核仍 **0** 串口、PnP 无 present CH340 / CP210 / FTDI / USB-SERIAL / WCH-Link；**17:44:29 卡89 复核仍 0**（pyserial `comports()` 与 PnP present-only 均 0；PnP 仅剩 CH340 `COM5/COM12/COM13` 等 `Unknown` 幽灵项） | 插上目标板后用 `COMx` 按 `docs/bringup.md` §8.2 执行八步并回填实测表；插板前无法闭环 |
 
 > **2026-11-08 补记**：ESP32 路线已单独闭环——`docs/esp32_report_20261107_210212.md` 记录首联
 > 第 1–5 步 PASS（PONG / PID_ACK / 50 ms 遥测 / NVS 跨复位），闭环 16+ 分钟 1/1600。H750 的
@@ -159,6 +159,14 @@ B-21 原为卡58 收口时补登的第三条（多文件组合跑的原生 abort
 > **995 passed / 6 skipped / 52 subtests / rc=0**（194.77 s，offscreen）；并行卡随后新增 8 例，
 > 同一命令 **1003 passed / 6 skipped / 52 subtests / rc=0**（187.16 s），1003 含未跟踪用例、
 > 不作为版本基线。
+>
+> **2026-11-18 17:44:29 复核（卡 89）**：项目 venv（pyserial 3.5）只读
+> `serial.tools.list_ports.comports()` 返回 **0**；`Get-PnpDevice -Class Ports -PresentOnly`
+> 也是 **0**。设备管理器里仍有 CH340（`1A86:7523`）的 `COM5/COM12/COM13` 等 `Unknown`
+> 幽灵项，但不是 present 设备，不能当作插板成功。P-05 保持 **BLOCKED**；
+> `tools/real_session.py` 五段会话就绪，覆盖八步 5/6/8、卡66阶跃考卷、卡68 IMC、
+> 卡69/B-01 PONG 三态，等主人在场后按 `docs/bringup.md` §8.5 跑一小时。
+> 本次没有打开任何 COM、没有发帧、没有烧录；干跑数据仍不能计入真机验收。
 
 
 ## 四、已过时 / 被取代（处置与去向）
