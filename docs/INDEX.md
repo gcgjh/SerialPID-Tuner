@@ -45,6 +45,7 @@
 | [BENCH.md](BENCH.md) | **轻量性能基线哨兵**：`tools/bench.py` 的四项指标、基线维护纪律与 CI 分工 |
 | [PRESSURE_TEST.md](PRESSURE_TEST.md) | **加速**压测口径：几分钟跑完等效数据量 / 重连次数，判数据管道与连接生命周期 |
 | [SOAK_TEST.md](SOAK_TEST.md) | **小时级**挂机压测：真实墙钟 **2 h（日常标准档）/ 4 h / 8 h**；看内存、句柄、线程、渲染耗时漂移，2 h 档另判 API 读写 P95 与定时辨识成功率（卡73） |
+| [../scripts/check_close.py](../scripts/check_close.py) | **每卡收口门禁**：工作区净度 / `dist` 产物新鲜度 / pytest `lastfailed` 缓存三检；`--scope docs/plan` 豁免新鲜度，`--strict` 把软黄升级为失败（卡81） |
 | [telemetry/2026-11-07/](telemetry/2026-11-07/README.md) | 真机 A/B 原始遥测：Ki=0.05 基线、Ki=0.15 收敛、20000 帧满载窗口，含条件与分段口径 |
 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) | 发布前逐项检查清单（测试 → 自检 → 打包 → 校验 → 冒烟） |
 
