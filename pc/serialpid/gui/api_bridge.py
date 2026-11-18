@@ -451,7 +451,31 @@ class ApiBridge(QObject):
         current = self.status().get("params")
         report = build_suggestion(payload, current, level=str(level), form=str(form),
                                  transient=transient)
-        return _finite_json(report)
+        report = _finite_json(report)
+        # 卡92（B1）：只有"用户显式生成"这一次才追加历史（GET 只读，不记）。
+        # 记录失败不许毁掉这次建议：带上错误说明，报告照常给。
+        if refresh and report.get("available"):
+            try:
+                from ..suggest_history import append_report
+
+                report["history_path"] = append_report(report)
+            except Exception as exc:  # noqa: BLE001
+                report["history_error"] = str(exc)[:120]
+        return report
+
+    def suggest_history(self, limit: int = 10) -> Dict[str, Any]:
+        """卡92：读建议历史 + 漂移/建议叠加序列（纯读盘，不触发辨识、不写设备）。"""
+        from ..suggest_history import overlay, read_records, summarize
+
+        records = read_records(limit=limit)
+        summary = summarize(records)
+        summary["overlay"] = overlay(records)
+        summary["limit"] = int(limit)
+        if not summary["available"]:
+            summary["message"] = (
+                "还没有建议历史；在「建议 · 只读链」点一次「生成建议」就会记一条"
+            )
+        return _finite_json(summary)
 
     def _identify_payload(
         self,

@@ -122,6 +122,19 @@ def model_drift_path() -> str:
     return os.path.join(user_data_dir(), "model_drift.jsonl")
 
 
+def suggest_history_path() -> str:
+    """建议历史 JSONL 的默认路径；``SERIALPID_SUGGEST_HISTORY`` 可覆盖。
+
+    卡92（B1）：每次用户生成一次建议（B0 只读链）就往这里追加一条。
+    与 :func:`model_drift_path` 同目录不同文件——两套记录字段对齐，但**不合并**
+    （漂移记录由定时辨识器写，建议历史由用户动作写，生命周期不同）。
+    """
+    env = os.environ.get("SERIALPID_SUGGEST_HISTORY")
+    if env:
+        return env
+    return os.path.join(user_data_dir(), "suggest_history.jsonl")
+
+
 def _coerce_limits(key: str, raw: object) -> Tuple[Optional[Dict[str, float]], Optional[str]]:
     """校验单个参数的范围字典；非法时返回 (None, 原因)。"""
     fields = ("min", "max", "step", "default")

@@ -49,6 +49,9 @@ MAX_FRAME_LIMIT = 5000
 #: /api/model 默认返回的漂移历史条数（只读摘要，不需要全量）
 DEFAULT_MODEL_HISTORY_LIMIT = 10
 MAX_MODEL_HISTORY_LIMIT = 100
+#: /api/suggest/history 默认 / 上限（建议是用户动作产生的，量本来就小）
+DEFAULT_SUGGEST_HISTORY_LIMIT = 10
+MAX_SUGGEST_HISTORY_LIMIT = 200
 
 #: POST /api/model/identify 的默认数据窗口（最近多少秒遥测）
 DEFAULT_IDENTIFY_WINDOW_S = 120.0
@@ -177,6 +180,11 @@ class ApiRuntime(Protocol):
     #: 最近一次辨识缓存（``GET /api/suggest`` 走这条），绝不触发辨识或写设备。
     # def suggest(self, *, refresh: bool = False, level: str = "中",
     #             form: str = "simc") -> Dict[str, Any]: ...
+
+    # -- 可选能力（card92 / B1）------------------------------------------
+    #: 建议历史 + 漂移/建议叠加序列（``GET /api/suggest/history``）；
+    #: 只读 JSONL，不触发辨识、不下发。
+    # def suggest_history(self, limit: int = 10) -> Dict[str, Any]: ...
 
 
 # ---------------------------------------------------------------------------
@@ -771,6 +779,7 @@ class ApiServer:
             "/api/frames": self._get_frames,
             "/api/model": self._get_model,
             "/api/suggest": self._get_suggest,
+            "/api/suggest/history": self._get_suggest_history,
         }
         post_routes = {
             "/api/pid": self._post_pid,
@@ -915,6 +924,41 @@ class ApiServer:
         result.setdefault("auto_apply", False)
         return 200, result
 
+    def _get_suggest_history(self, query: Dict[str, List[str]]) -> tuple:
+        """卡92：建议历史 + 漂移/建议叠加序列（**只读**盘，不触发辨识、不下发）。"""
+        try:
+            limit = _parse_limit(
+                query,
+                DEFAULT_SUGGEST_HISTORY_LIMIT,
+                MAX_SUGGEST_HISTORY_LIMIT,
+            )
+        except ValueError as exc:
+            return 400, {"ok": False, "error": "invalid_limit", "message": str(exc)}
+        getter = getattr(self.runtime, "suggest_history", None)
+        if not callable(getter):
+            return 501, {
+                "ok": False,
+                "error": "not_implemented",
+                "message": "当前运行时不提供建议历史（界面未接建议链）",
+            }
+        try:
+            payload = dict(getter(limit) or {})
+        except Exception:  # noqa: BLE001 - 坏记录被 read_records 跳过，这里只兜底层异常
+            _LOG.exception("读取建议历史失败")
+            return 500, {
+                "ok": False,
+                "error": "suggest_history_failed",
+                "message": "读取建议历史失败（详见服务端日志）",
+            }
+        payload.setdefault("ok", True)
+        payload.setdefault("available", bool(payload.get("count")))
+        payload.setdefault("count", 0)
+        payload.setdefault("history", [])
+        payload.setdefault("overlay", {"count": 0, "points": [], "normalized": {}})
+        payload.setdefault("limit", limit)
+        payload.setdefault("writes_device", False)
+        return 200, payload
+
     # ---- 写入端点 ---------------------------------------------------------
 
     def _load_json(self, body: bytes) -> Any:
@@ -993,8 +1037,8 @@ class ApiServer:
             "ok": False,
             "error": "not_found",
             "message": f"未知端点 {path}；可用：GET /api/status、/api/telemetry、"
-            "/api/telemetry/csv、/api/frames、/api/model、/api/suggest；"
-            "POST /api/pid、/api/sp、/api/model/identify",
+            "/api/telemetry/csv、/api/frames、/api/model、/api/suggest、"
+            "/api/suggest/history；POST /api/pid、/api/sp、/api/model/identify",
         }
 
     def _method_not_allowed(self, method: str, allowed: str) -> tuple:

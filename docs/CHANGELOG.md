@@ -37,6 +37,26 @@ B-01 / B-05 两项体验缺口收进版本历史。按用户决策**不挂 GitHu
   @ `e2de7af` 全量 **1057 passed / 6 skipped / 52 subtests / rc=0**（194.09 s）。
 - 边界：分段累计不能冒充连续 2 h；要回答“连续第 2 小时是否退化”仍需一次不中断的 2 h。
 
+### Added（建议历史与叠加视图，2026-11-18，卡92 / B1）
+
+- `pc/serialpid/suggest_history.py`：建议历史 JSONL（与 `model_drift.jsonl` 同目录、
+  不同文件）。字段与漂移记录**同名对齐**（`recorded_at` / `status` /
+  `model.{gain,tau1_s,tau2_s,delay_s,r2,rmse}`），另带 `suggestions.{快,中,慢}`、
+  `current`、`comparison`、`window`；`tau1_s` 存 FOPDT 等效 τ（SOPDT 已降档），
+  `tau2_s` 恒 0，`auto_apply` / `writes_device` 恒 false。
+- 写入时机只有一条：用户在「建议 · 只读链」点「生成建议」（`ApiBridge.suggest(refresh=True)`）。
+  `refresh=False`、`GET /api/suggest`、`GET /api/suggest/history` **都不写盘**；
+  不可辨识的报告也不记（没有建议可记）。
+- `GET /api/suggest/history?limit=10`（1–200）：摘要行 + `overlay`（`points` 与
+  `normalized`，x 轴用序号，归一化以第一条为 1.0，缺失/零基准给 `null` 断线）。
+- GUI：建议页签下方「刷新历史」「漂移 + 建议叠加视图」；`gui/suggest_drift.py`
+  对话框内是"表格（最新在上）+ 两张曲线"（对象 K/τ/L、三档建议 Kp，均换算成
+  "相对首次记录的倍数"），面板本身不加高处（避免顶高左栏最小高度）。
+- 文档：`docs/IDENTIFICATION.md` §四·补.2 写清记了什么、在哪看、何时该重新辨识、
+  何时该采纳新建议，以及本版不做"推荐采纳哪次"与自动下发。
+- 测试：`test_suggest_history.py` 13 例（记录对齐、往返、坏行容忍、只记可用报告、
+  叠加倍数、桥/API 只写一次、GUI 表格与曲线）；全量 **1070 passed / 6 skipped /
+  52 subtests / rc=0**（210.91 s）。版本仍为 0.2.4，不推 tag、不 push。
 ### Added（工程门禁，2026-11-18，卡81）
 
 - `scripts/check_close.py`：每卡收尾只读三检 = 工作区净度 / `dist` 产物新鲜度 /

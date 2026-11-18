@@ -70,6 +70,8 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setenv("SERIALPID_CONFIG", str(tmp_path / "config.json"))
     monkeypatch.setenv("SERIALPID_NO_API", "1")
     monkeypatch.setenv("SERIALPID_MODEL_DRIFT", str(tmp_path / "model_drift.jsonl"))
+    # 卡92：刷新生成会追加建议历史，测试必须写进 tmp，别落到用户目录
+    monkeypatch.setenv("SERIALPID_SUGGEST_HISTORY", str(tmp_path / "suggest_history.jsonl"))
     app = _app()
     from serialpid.gui.main_window import MainWindow
 

@@ -171,6 +171,7 @@ curl.exe -s "http://127.0.0.1:8321/api/model?limit=2"
 | GET | `/api/frames` | `limit`（默认 100，上限 5000） | `{ok, limit, count, frames:[{t_ms,dir,dir_label,type,name,len,payload,summary}, …]}` | 帧日志最近 N 条，给原始证据而不只是加工后的遥测 |
 | GET | `/api/model` | `limit`（漂移历史条数，默认 10、上限 100） | `{ok, available, limit, count, latest, history:[{recorded_at,status,family,gain,tau1_s,tau2_s,delay_s,r2,rmse}, …], identify}` | **最近一次辨识结果 + 漂移历史**（`identify` 块见 §3.1）；只读缓存，**不触发**新的辨识 |
 | GET | `/api/suggest` | `level`（`快`/`中`/`慢`，默认 `中`）、`form`（`simc`/`rivera`，默认 `simc`） | `{ok, available, auto_apply, writes_device, generated_at, level, form, level_order, identify, model:{k,tau,l,kind,status,source,notes}, confidence:{status,label,usable_for_tuning,r2,rmse,n,dt_s}, suggestions:{快/中/慢:{lam_s,form,params:{kp,ki,kd,ti,td},sensitivity,sensitivity_text,simulation:{…}}}, comparison:{available,current,default_level,default,levels}, transient, warnings, notes, reason, reason_code, hint}` | **建议报告（辨识 → IMC 三档）**；**只读**：只用最近一次辨识缓存，**不触发**辨识、**不下发**任何参数（见 §3.2） |
+| GET | `/api/suggest/history` | `limit`（1–200，默认 `10`） | `{ok, available, count, limit, latest, history:[{recorded_at,status,usable_for_tuning,family,gain,tau1_s,tau2_s,delay_s,r2,rmse,level,kp:{快/中/慢},current_kp}], overlay:{count,baseline_at,points:[{index,recorded_at,k,tau,delay,r2,kp,current_kp}],normalized:{k,tau,delay,kp:{快/中/慢}},note}, message?, writes_device}` | **建议历史（只读 JSONL）**；只在用户「生成建议」时追加记录，读接口不写盘、不触发辨识、不下发（见 §3.3） |
 | POST | `/api/pid` | `{kp, ki, kd, sp}` | `200` + `{ok, accepted, kp, ki, kd, sp, result}`（设备 ACK 回显） | 改 PID 参数；与界面「下发 PID 参数」同一条 pack→发送→等 ACK 路径 |
 | POST | `/api/sp` | `{sp}` | `200` + `{ok, accepted, sp, confirmed_by:"telemetry", message}` | 只改目标值；紧急停止也走这里 |
 | POST | `/api/model/identify` | `{window_s}` 或 `{start_ms,end_ms}`，可选 `{model,smooth}` | `200` + `{ok, status, identifiable, kind, family, params, confidence, residual, window, segment, models_tried, notes, reason, engine, writes_device}` | **触发一次辨识**：只读遥测做计算，**不写任何设备参数**（见 §3.1） |
@@ -376,6 +377,47 @@ curl -s "http://127.0.0.1:8321/api/suggest?level=快&form=rivera"
 建议链（无 `suggest` 能力）时 `501 not_implemented`。界面入口在 Z-N/IMC 面板的
 第四个页签「建议 · 只读链」，点「生成建议（辨识 → IMC）」才显式跑一次辨识
 （用户动作，不是 GET），报告区直接渲染同一份 JSON 的文字版。
+
+### 3.3 建议历史与漂移叠加（card92 / 0.3.0 B1）
+
+```bash
+# 最近 10 条建议历史 + 叠加序列（只读；不会触发辨识、不会下发）
+curl -s "http://127.0.0.1:8321/api/suggest/history"
+curl -s "http://127.0.0.1:8321/api/suggest/history?limit=30"
+```
+
+回包：
+
+```json
+{
+  "ok": true, "available": true, "count": 2, "limit": 10, "writes_device": false,
+  "history": [{"recorded_at": "…", "status": "ok", "usable_for_tuning": true,
+               "family": "FOPDT", "gain": 1.0, "tau1_s": 20.0, "tau2_s": 0.0,
+               "delay_s": 5.0, "r2": 0.99, "level": "中",
+               "kp": {"快": 4.2, "中": 2.1, "慢": 1.4}, "current_kp": 1.2}],
+  "overlay": {"count": 2, "baseline_at": "…",
+              "points": [{"index": 0, "k": 1.0, "tau": 20.0, "kp": {"快": 4.2}}],
+              "normalized": {"k": [1.0, 2.0], "tau": [1.0, 2.0],
+                             "kp": {"快": [1.0, 0.5], "中": [1.0, 0.5], "慢": [1.0, 0.5]}},
+              "note": "归一化以第一条记录为 1.0；null 表示该项缺失或基线为 0"}
+}
+```
+
+三条口径：
+
+1. **谁写历史**：只有用户显式「生成建议」且辨识可用才追加一条（JSONL 在
+   `%APPDATA%/SerialPID-Tuner/suggest_history.jsonl`，`SERIALPID_SUGGEST_HISTORY`
+   可覆盖）。`GET /api/suggest` 与 `GET /api/suggest/history` **都不写**——读接口有
+   副作用，轮询也会改历史。
+2. **字段与漂移对齐**：`recorded_at` / `status` / `model.{gain,tau1_s,tau2_s,delay_s,r2,rmse}`
+   与 `model_drift.jsonl` 同名（`tau1_s` 是 FOPDT 等效 τ，`tau2_s` 恒 0），以后合并视图
+   不必改格式；两套文件仍分开存（写入者与生命周期不同）。
+3. **只呈现、不决策**：`overlay` 只给归一化倍数与序号 x 轴（同一秒两次建议也算两个点），
+   不推荐"该采纳哪一次"；回包固定 `writes_device:false`。`limit` 越界一律
+   `400 invalid_limit`（范围 1–200）；无历史时 `200 + available:false + message`。
+
+界面入口：同一页签下方的历史表格（时间/置信/K/τ/L/R²/中档 Kp）+「刷新历史」+
+「漂移 + 建议叠加视图」（上图对象 K/τ/L、下图三档建议 Kp，均按"相对首次记录"归一化）。
 
 参数越界时（实测，`limit` 来自 `config.json` 的 `param_limits`，与界面输入框同源）：
 

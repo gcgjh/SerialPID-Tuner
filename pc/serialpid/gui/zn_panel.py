@@ -94,6 +94,19 @@ def _make_spin(lo: float, hi: float, default: float, step: float, unit: str = ""
     return spin
 
 
+def _fmt(value: object) -> str:
+    """表格里的数字：三位有效小数，缺失写 ``—``（不写 0 冒充测量值）。"""
+    if value is None or isinstance(value, bool):
+        return "—"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if number != number:  # NaN
+        return "—"
+    return f"{number:.3g}"
+
+
 class _WrappedLabel(QLabel):
     """可换行文本标签：首选高度按当前宽度算真实行数（空间够就不裁切），
     最小高度只报一行 —— 空间紧张时可以压缩，不会把左面板最小高度顶上去。
@@ -174,6 +187,12 @@ class ZnPanel(QWidget):
         self._suggest_provider: Optional[Callable[[], Dict]] = None
         #: 卡88：最近一次建议报告（字典，测试与"只读"断言用）
         self._suggest_report: Optional[Dict] = None
+        #: 卡92：建议历史读取入口（主窗口注入 ``ApiBridge.suggest_history``）
+        self._history_provider: Optional[Callable[[], Dict]] = None
+        #: 卡92：最近一次读到的历史摘要（叠加视图直接用这份，不再读盘）
+        self._history_summary: Optional[Dict] = None
+        #: 卡92：当前打开的叠加视图（测试用；同一时刻只留一个）
+        self._drift_dialog: Optional[object] = None
 
         tabs = QTabWidget()
         tabs.addTab(self._build_closed_tab(), "闭环 · 临界振荡法")
@@ -186,6 +205,14 @@ class ZnPanel(QWidget):
         root = QVBoxLayout(self)
         root.addWidget(tabs)
         self._tabs = tabs
+        # 卡92：第一次切到建议页时顺手读一次历史（只读一遍，之后走「刷新历史」按钮）。
+        tabs.currentChanged.connect(self._on_tab_changed)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index != 3 or self._history_summary is not None:
+            return
+        if self._history_provider is not None:
+            self._on_history()
 
     # -- 闭环临界振荡法 ----------------------------------------------------- #
 
@@ -435,13 +462,102 @@ class ZnPanel(QWidget):
         )
         self._suggest_text.setMinimumHeight(140)
 
+        # 卡92：历史表格（时间/置信/K/τ/L/R²/中档 Kp）+ 叠加视图入口。
+        # 只读：表格不写盘、不下发，点「生成建议」才由 ApiBridge 追加一条历史。
+        self._history_btn = QPushButton("刷新历史")
+        self._history_btn.setToolTip("重新读一次建议历史 JSONL（只读，不触发辨识）")
+        self._history_btn.clicked.connect(self._on_history)
+
+        self._drift_btn = QPushButton("漂移 + 建议叠加视图")
+        self._drift_btn.setToolTip("把多次建议的对象模型与三档 Kp 按相对首次的倍数画在一起")
+        self._drift_btn.clicked.connect(self._on_drift_view)
+
+        history_row = QHBoxLayout()
+        history_row.addWidget(self._history_btn)
+        history_row.addWidget(self._drift_btn)
+
         lay = QVBoxLayout(page)
         lay.setContentsMargins(4, 6, 4, 6)
         lay.addWidget(note)
         lay.addWidget(self._suggest_btn)
         lay.addWidget(self._suggest_hint)
         lay.addWidget(self._suggest_text, 1)
+        lay.addLayout(history_row)
         return page
+
+    def set_history_provider(self, provider: Callable[[], Dict]) -> None:
+        """注入建议历史入口；主窗口传 ``lambda: self._api.suggest_history()``。"""
+        self._history_provider = provider
+
+    def _on_history(self) -> None:
+        """读一次历史并刷新表格（读失败只在提示行说，不弹窗、不清空表格）。"""
+        if self._history_provider is None:
+            self._history_hint("历史入口未接入（主窗口没有注入 ApiBridge.suggest_history）",
+                               COLORS["err"])
+            return
+        try:
+            summary = dict(self._history_provider() or {})
+        except Exception as exc:  # noqa: BLE001 - 读历史失败不能炸界面
+            self._history_hint(f"读建议历史失败：{exc}", COLORS["err"])
+            return
+        self._history_summary = summary
+        count = int(summary.get("count") or 0)
+        if count <= 0:
+            self._history_hint(
+                str(summary.get("message") or "还没有建议历史；生成一次建议就会记一条"),
+                COLORS["muted"],
+            )
+        else:
+            latest = (summary.get("history") or [{}])[-1]
+            self._history_hint(
+                f"共 {count} 条建议历史（表格与曲线在叠加视图里）；只读，不参与下发",
+                COLORS["ok"] if latest.get("usable_for_tuning") else COLORS["warn"],
+            )
+
+    def _fill_history_table(self, summary: Dict) -> None:
+        rows = list(summary.get("history") or [])
+        self._history_table.setRowCount(0)
+        for row in reversed(rows[-8:]):  # 最新在上
+            index = self._history_table.rowCount()
+            self._history_table.insertRow(index)
+            kp_block = row.get("kp") if isinstance(row.get("kp"), dict) else {}
+            cells = [
+                str(row.get("recorded_at") or "—").replace("T", " "),
+                str(row.get("status") or "—"),
+                _fmt(row.get("gain")),
+                _fmt(row.get("tau1_s")),
+                _fmt(row.get("delay_s")),
+                _fmt(row.get("r2")),
+                _fmt(kp_block.get("中")),
+            ]
+            for column, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if column:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self._history_table.setItem(index, column, item)
+        self._history_table.resizeColumnsToContents()
+
+    def _on_drift_view(self) -> None:
+        """打开只读叠加视图（用最近一次读到的历史摘要，不重复读盘）。"""
+        if self._history_summary is None:
+            self._on_history()
+        summary = self._history_summary or {}
+        if not summary.get("available"):
+            self._history_hint(
+                "还没有可画的历史：先点「生成建议」，不同对象状态下多生成几次再来",
+                COLORS["warn"],
+            )
+            return
+        from .suggest_drift import SuggestDriftDialog
+
+        dialog = SuggestDriftDialog(summary, self)
+        self._drift_dialog = dialog
+        dialog.show()
+
+    def _history_hint(self, text: str, color: str) -> None:
+        """历史提示复用建议状态行（面板窄，不另占一行）。"""
+        self._suggest_hint.setText(text)
+        self._suggest_hint.setStyleSheet(f"color: {color};")
 
     def _on_suggest(self) -> None:
         if self._suggest_provider is None:
@@ -484,6 +600,15 @@ class ZnPanel(QWidget):
                 + (f"｜{report['hint']}" if report.get("hint") else "")
             )
             self._suggest_hint.setStyleSheet(f"color: {COLORS['warn']};")
+
+        # 卡92：可用报告已被 ApiBridge 追加进历史，这里顺手刷新表格（只读一次盘）。
+        if report.get("available") and self._history_provider is not None:
+            self._on_history()
+            if report.get("history_error"):
+                self._history_hint(
+                    f"建议已生成，但历史写入失败：{report['history_error']}",
+                    COLORS["err"],
+                )
 
     def _apply_imc_model(self, model: ModelSpec, note: str, color: str) -> None:
         """把模型填进输入框并写清来源与置信（不静默替换已有值不报来路）。"""
