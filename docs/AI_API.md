@@ -172,6 +172,7 @@ curl.exe -s "http://127.0.0.1:8321/api/model?limit=2"
 | GET | `/api/model` | `limit`（漂移历史条数，默认 10、上限 100） | `{ok, available, limit, count, latest, history:[{recorded_at,status,family,gain,tau1_s,tau2_s,delay_s,r2,rmse}, …], identify}` | **最近一次辨识结果 + 漂移历史**（`identify` 块见 §3.1）；只读缓存，**不触发**新的辨识 |
 | GET | `/api/suggest` | `level`（`快`/`中`/`慢`，默认 `中`）、`form`（`simc`/`rivera`，默认 `simc`） | `{ok, available, auto_apply, writes_device, generated_at, level, form, level_order, identify, model:{k,tau,l,kind,status,source,notes}, confidence:{status,label,usable_for_tuning,r2,rmse,n,dt_s}, suggestions:{快/中/慢:{lam_s,form,params:{kp,ki,kd,ti,td},sensitivity,sensitivity_text,simulation:{…}}}, comparison:{available,current,default_level,default,levels}, transient, warnings, notes, reason, reason_code, hint}` | **建议报告（辨识 → IMC 三档）**；**只读**：只用最近一次辨识缓存，**不触发**辨识、**不下发**任何参数（见 §3.2） |
 | GET | `/api/suggest/history` | `limit`（1–200，默认 `10`） | `{ok, available, count, limit, latest, history:[{recorded_at,status,usable_for_tuning,family,gain,tau1_s,tau2_s,delay_s,r2,rmse,level,kp:{快/中/慢},current_kp}], overlay:{count,baseline_at,points:[{index,recorded_at,k,tau,delay,r2,kp,current_kp}],normalized:{k,tau,delay,kp:{快/中/慢}},note}, message?, writes_device}` | **建议历史（只读 JSONL）**；只在用户「生成建议」时追加记录，读接口不写盘、不触发辨识、不下发（见 §3.3） |
+| GET | `/api/suggest/compare` | `limit`（1–200，默认 `10`）、`level`（`快`/`中`/`慢`，默认 `中`） | `{ok, available, count, level, current, current_source, weights, rows:[{index,recorded_at,age_hours,freshness_weight,freshness_rank,status,model,suggestions,current_snapshot,distance,distance_label,distance_detail,is_latest,is_nearest,stale_risk}], latest, nearest, latest_distance, nearest_distance, model_evolution, consistency, recommendation, message?, writes_device:false, auto_apply:false}` | **建议比较（只读）**：新鲜度、与 `model_drift` 的一致性、当前参数距离；只读两份 JSONL，**不选择、不写盘、不下发**（见 §3.4） |
 | POST | `/api/pid` | `{kp, ki, kd, sp}` | `200` + `{ok, accepted, kp, ki, kd, sp, result}`（设备 ACK 回显） | 改 PID 参数；与界面「下发 PID 参数」同一条 pack→发送→等 ACK 路径 |
 | POST | `/api/sp` | `{sp}` | `200` + `{ok, accepted, sp, confirmed_by:"telemetry", message}` | 只改目标值；紧急停止也走这里 |
 | POST | `/api/model/identify` | `{window_s}` 或 `{start_ms,end_ms}`，可选 `{model,smooth}` | `200` + `{ok, status, identifiable, kind, family, params, confidence, residual, window, segment, models_tried, notes, reason, engine, writes_device}` | **触发一次辨识**：只读遥测做计算，**不写任何设备参数**（见 §3.1） |
@@ -424,6 +425,65 @@ curl -s "http://127.0.0.1:8321/api/suggest/history?limit=30"
 ```json
 {"ok": false, "error": "invalid_param", "message": "kp=1e9 超出允许范围 [0, 100]（与上位机输入框同源，可在 config.json 的 param_limits 调整）"}
 ```
+
+### 3.4 建议比较（card98 / 0.3.0 B2）
+
+```bash
+# 比较最近 10 条建议：新鲜度、漂移一致性、当前参数距离（只读；不选择、不下发）
+curl -s "http://127.0.0.1:8321/api/suggest/compare"
+curl -s "http://127.0.0.1:8321/api/suggest/compare?limit=30&level=慢"
+```
+
+回包（节选）：
+
+```json
+{
+  "ok": true, "available": true, "count": 3, "level": "中",
+  "current": {"kp": 1.2, "ki": 0.05, "kd": 0.0, "source": "ui"},
+  "current_source": "live",
+  "weights": {"half_life_hours": 168.0,
+              "note": "指数半衰期；权重只用于排序/解释，不参与自动采纳"},
+  "rows": [{"index": 1, "recorded_at": "…", "age_hours": 408.0,
+            "freshness_weight": 0.1873, "freshness_rank": 3,
+            "model": {"gain": 1.0, "tau1_s": 20.0, "delay_s": 5.0},
+            "suggestions": {"中": {"kp": 1.0, "ki": 0.1, "kd": 0.0}},
+            "distance": 0.3043, "distance_label": "有差距",
+            "is_latest": false, "is_nearest": false, "stale_risk": false}],
+  "latest": {"index": 3, "distance": 0.3043},
+  "nearest": {"index": 2, "distance": 0.2900},
+  "latest_distance": 0.3043,
+  "model_evolution": {"available": true,
+                      "changes": {"gain": 1.0, "tau1_s": 1.0, "delay_s": 0.0}},
+  "consistency": {"status": "consistent", "detected": false,
+                  "thresholds": {"significant_pct": 20.0,
+                                 "opposite_min_pct": 10.0,
+                                 "divergence_pct": 50.0},
+                  "drift_pct": 100.0,
+                  "note": "漂移与建议模型变化方向/幅度基本一致"},
+  "recommendation": {"action": "manual_review",
+                     "text": "…建议人工复核是否更新；是否采纳由你决定，本报告不自动下发。"},
+  "writes_device": false, "auto_apply": false
+}
+```
+
+口径：
+
+1. **新鲜度**：`freshness_weight = 0.5^(age_hours/168)`，7 天减半；只用于排序和
+   解释，**不**作为“自动采纳”的分数。
+2. **一致性**：只在建议时间窗内取 `model_drift.jsonl` 的漂移点。漂移幅度
+   `<20%` 写 `stable`，不判失配；只有方向相反（两边都 ≥10%）或幅度差
+   ≥50 个百分点才写 `drift_detected`。**宁可漏报，不误报**。
+3. **距离**：对 Kp/Ki/Kd 每个分量除以 `max(|当前|,|建议|)` 后再取均方根，
+   避免 Ki 比 Kp 小两个数量级时被 Kp 支配。`latest_distance` 是最近一次建议
+   的差距，`nearest` 是历史上离当前最近的一次；两者不一定相同。
+4. **只读边界**：只读建议历史与漂移 JSONL，不触发辨识、不追加记录、不写参数。
+   无历史返回 `200 + available:false + message`；`limit` 非法 400
+   `invalid_limit`，`level` 非法 400 `invalid_level`；无能力 runtime 501。
+5. **结论用语**：只允许“建议人工复核 / 继续积累 / 当前参数未知 / 无历史”，
+   不写“应该更新”，不自动选择某一次建议。
+
+界面入口：建议页签的「比较历史建议」按钮——表格（每次建议 + 新鲜度 + 距离）、
+对象模型趋势（相对第一次可用建议）、一句结论；没有下发按钮。
 
 ## 4. Python 示例（仅 requests + 标准库）
 

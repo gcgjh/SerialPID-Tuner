@@ -52,6 +52,9 @@ MAX_MODEL_HISTORY_LIMIT = 100
 #: /api/suggest/history 默认 / 上限（建议是用户动作产生的，量本来就小）
 DEFAULT_SUGGEST_HISTORY_LIMIT = 10
 MAX_SUGGEST_HISTORY_LIMIT = 200
+#: /api/suggest/compare 默认 / 上限（同历史；只读比较，不新增记录）
+DEFAULT_SUGGEST_COMPARE_LIMIT = DEFAULT_SUGGEST_HISTORY_LIMIT
+MAX_SUGGEST_COMPARE_LIMIT = MAX_SUGGEST_HISTORY_LIMIT
 
 #: POST /api/model/identify 的默认数据窗口（最近多少秒遥测）
 DEFAULT_IDENTIFY_WINDOW_S = 120.0
@@ -185,6 +188,11 @@ class ApiRuntime(Protocol):
     #: 建议历史 + 漂移/建议叠加序列（``GET /api/suggest/history``）；
     #: 只读 JSONL，不触发辨识、不下发。
     # def suggest_history(self, limit: int = 10) -> Dict[str, Any]: ...
+
+    # -- 可选能力（card98 / B2）------------------------------------------
+    #: 建议比较：新鲜度、漂移一致性、当前参数距离（``GET /api/suggest/compare``）；
+    #: 只读两份 JSONL，不触发辨识、不下发。
+    # def suggest_compare(self, limit: int = 10, level: str = "中") -> Dict[str, Any]: ...
 
 
 # ---------------------------------------------------------------------------
@@ -780,6 +788,7 @@ class ApiServer:
             "/api/model": self._get_model,
             "/api/suggest": self._get_suggest,
             "/api/suggest/history": self._get_suggest_history,
+            "/api/suggest/compare": self._get_suggest_compare,
         }
         post_routes = {
             "/api/pid": self._post_pid,
@@ -959,6 +968,62 @@ class ApiServer:
         payload.setdefault("writes_device", False)
         return 200, payload
 
+    def _get_suggest_compare(self, query: Dict[str, List[str]]) -> tuple:
+        """card98：建议比较（**只读**，不选择、不下发）。
+
+        读建议历史 + 模型漂移两份 JSONL，算新鲜度、漂移一致性与当前参数距离。
+        与 ``/api/suggest/history`` 一样，GET 不触发辨识、不追加记录。
+        """
+        from ..suggest_history import LEVELS
+
+        level = _single(query, "level") or "中"
+        if level not in LEVELS:
+            return 400, {
+                "ok": False,
+                "error": "invalid_level",
+                "message": f"level 必须是 {'/'.join(LEVELS)}，收到 {level!r}",
+            }
+        try:
+            limit = _parse_limit(
+                query,
+                DEFAULT_SUGGEST_COMPARE_LIMIT,
+                MAX_SUGGEST_COMPARE_LIMIT,
+            )
+        except ValueError as exc:
+            return 400, {"ok": False, "error": "invalid_limit", "message": str(exc)}
+        getter = getattr(self.runtime, "suggest_compare", None)
+        if not callable(getter):
+            return 501, {
+                "ok": False,
+                "error": "not_implemented",
+                "message": "当前运行时不提供建议比较（界面未接建议链）",
+            }
+        try:
+            payload = dict(getter(limit=limit, level=level) or {})
+        except ValueError as exc:
+            return 400, {"ok": False, "error": "invalid_param", "message": str(exc)}
+        except Exception:  # noqa: BLE001 - 坏记录已跳过，这里只兜底层异常
+            _LOG.exception("生成建议比较报告失败")
+            return 500, {
+                "ok": False,
+                "error": "suggest_compare_failed",
+                "message": "生成建议比较报告失败（详见服务端日志）",
+            }
+        payload.setdefault("ok", True)
+        payload.setdefault("available", bool(payload.get("count")))
+        payload.setdefault("count", 0)
+        payload.setdefault("level", level)
+        payload.setdefault("rows", [])
+        payload.setdefault("latest", None)
+        payload.setdefault("nearest", None)
+        payload.setdefault("latest_distance", None)
+        payload.setdefault("model_evolution", {})
+        payload.setdefault("consistency", {})
+        payload.setdefault("recommendation", {})
+        payload.setdefault("writes_device", False)
+        payload.setdefault("auto_apply", False)
+        return 200, payload
+
     # ---- 写入端点 ---------------------------------------------------------
 
     def _load_json(self, body: bytes) -> Any:
@@ -1038,7 +1103,8 @@ class ApiServer:
             "error": "not_found",
             "message": f"未知端点 {path}；可用：GET /api/status、/api/telemetry、"
             "/api/telemetry/csv、/api/frames、/api/model、/api/suggest、"
-            "/api/suggest/history；POST /api/pid、/api/sp、/api/model/identify",
+            "/api/suggest/history、/api/suggest/compare；"
+            "POST /api/pid、/api/sp、/api/model/identify",
         }
 
     def _method_not_allowed(self, method: str, allowed: str) -> tuple:

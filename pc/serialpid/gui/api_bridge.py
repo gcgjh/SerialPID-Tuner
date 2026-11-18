@@ -477,6 +477,25 @@ class ApiBridge(QObject):
             )
         return _finite_json(summary)
 
+    def suggest_compare(self, limit: int = 10, level: str = "中") -> Dict[str, Any]:
+        """card98：建议比较（纯读两份 JSONL + 当前参数，**不**触发辨识、不下发）。"""
+        from ..model_drift import read_records as read_drift
+        from ..suggest_compare import compare
+        from ..suggest_history import read_records as read_suggest
+
+        raw = read_suggest(limit=limit)
+        drift_limit = max(20, int(limit) * 4)
+        drift = read_drift(limit=drift_limit)
+        current = None
+        try:
+            current = self.status().get("params")
+        except Exception:  # noqa: BLE001 - 状态读失败只降级为“当前未知”
+            current = None
+        report = compare(raw, drift, current=current, level=level)
+        if not report.get("available"):
+            report["message"] = "还没有建议历史；先点「生成建议」积累至少两次。"
+        return _finite_json(report)
+
     def _identify_payload(
         self,
         result,

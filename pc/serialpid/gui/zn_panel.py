@@ -193,6 +193,12 @@ class ZnPanel(QWidget):
         self._history_summary: Optional[Dict] = None
         #: 卡92：当前打开的叠加视图（测试用；同一时刻只留一个）
         self._drift_dialog: Optional[object] = None
+        #: 卡98：建议比较入口（主窗口注入 ``ApiBridge.suggest_compare``）
+        self._compare_provider: Optional[Callable[[], Dict]] = None
+        #: 卡98：最近一次比较报告（对话框直接用这份，不再读盘）
+        self._compare_summary: Optional[Dict] = None
+        #: 卡98：当前打开的比较对话框
+        self._compare_dialog: Optional[object] = None
 
         tabs = QTabWidget()
         tabs.addTab(self._build_closed_tab(), "闭环 · 临界振荡法")
@@ -472,9 +478,16 @@ class ZnPanel(QWidget):
         self._drift_btn.setToolTip("把多次建议的对象模型与三档 Kp 按相对首次的倍数画在一起")
         self._drift_btn.clicked.connect(self._on_drift_view)
 
+        self._compare_btn = QPushButton("比较历史建议")
+        self._compare_btn.setToolTip(
+            "按新鲜度、模型漂移一致性、当前参数距离比较多次建议；只读，不选择、不下发"
+        )
+        self._compare_btn.clicked.connect(self._on_compare)
+
         history_row = QHBoxLayout()
         history_row.addWidget(self._history_btn)
         history_row.addWidget(self._drift_btn)
+        history_row.addWidget(self._compare_btn)
 
         lay = QVBoxLayout(page)
         lay.setContentsMargins(4, 6, 4, 6)
@@ -488,6 +501,10 @@ class ZnPanel(QWidget):
     def set_history_provider(self, provider: Callable[[], Dict]) -> None:
         """注入建议历史入口；主窗口传 ``lambda: self._api.suggest_history()``。"""
         self._history_provider = provider
+
+    def set_compare_provider(self, provider: Callable[[], Dict]) -> None:
+        """注入建议比较入口；主窗口传 ``lambda: self._api.suggest_compare()``。"""
+        self._compare_provider = provider
 
     def _on_history(self) -> None:
         """读一次历史并刷新表格（读失败只在提示行说，不弹窗、不清空表格）。"""
@@ -558,6 +575,40 @@ class ZnPanel(QWidget):
         """历史提示复用建议状态行（面板窄，不另占一行）。"""
         self._suggest_hint.setText(text)
         self._suggest_hint.setStyleSheet(f"color: {color};")
+
+    def _on_compare(self) -> None:
+        """card98：读一次比较报告并打开只读对话框（不选、不下发）。"""
+        if self._compare_provider is None:
+            self._history_hint(
+                "比较入口未接入（主窗口没有注入 ApiBridge.suggest_compare）",
+                COLORS["err"],
+            )
+            return
+        try:
+            report = dict(self._compare_provider() or {})
+        except Exception as exc:  # noqa: BLE001 - 读比较失败不能炸界面
+            self._history_hint(f"生成建议比较失败：{exc}", COLORS["err"])
+            return
+        self._compare_summary = report
+        if not report.get("available"):
+            self._history_hint(
+                str(report.get("message") or "还没有建议历史；先生成至少两次建议再来比较"),
+                COLORS["muted"],
+            )
+            return
+        count = int(report.get("count") or 0)
+        nearest = report.get("nearest") or {}
+        latest = report.get("latest") or {}
+        self._history_hint(
+            f"共 {count} 条建议；最近一次第 {latest.get('index', '—')} 次，"
+            f"离当前最近第 {nearest.get('index', '—')} 次；只读，不参与下发",
+            COLORS["ok"] if report.get("current") else COLORS["warn"],
+        )
+        from .suggest_compare_dialog import SuggestCompareDialog
+
+        dialog = SuggestCompareDialog(report, self)
+        self._compare_dialog = dialog
+        dialog.show()
 
     def _on_suggest(self) -> None:
         if self._suggest_provider is None:

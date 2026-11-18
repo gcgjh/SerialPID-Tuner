@@ -37,6 +37,26 @@ B-01 / B-05 两项体验缺口收进版本历史。按用户决策**不挂 GitHu
   @ `e2de7af` 全量 **1057 passed / 6 skipped / 52 subtests / rc=0**（194.09 s）。
 - 边界：分段累计不能冒充连续 2 h；要回答“连续第 2 小时是否退化”仍需一次不中断的 2 h。
 
+### Added（建议比较，2026-11-18，卡98 / B2）
+
+- 新增 `pc/serialpid/suggest_compare.py`：只读比较建议历史与 `model_drift.jsonl`，
+  输出新鲜度（7 天半衰期权重）、当前 Kp/Ki/Kd 到各次建议的归一化距离、建议模型
+  变化与漂移曲线的一致性，以及 `latest` / `nearest` 两个索引。
+- 一致性阈值保守：漂移 `<20%` 一律 `stable`；方向相反且两边都 ≥10%，或同向幅度差
+  ≥50 个百分点，才写 `drift_detected`；漂移点不足写 `no_drift_data`，不猜。
+- 结论只到“建议人工复核是否更新 / 继续积累 / 当前参数未知 / 无历史”，
+  **不选择具体某一次、不写参数、不下发**；`auto_apply` / `writes_device` 恒 `false`。
+- `GET /api/suggest/compare?limit=1–200&level=快/中/慢`（只读；空历史 200
+  `available:false`、非法参数 400、无能力 runtime 501）；`ApiBridge.suggest_compare`
+  从实时参数取当前值，取不到时回退最近一条历史快照并在 `current_source` 标明。
+- GUI 建议页签新增「比较历史建议」+ `gui/suggest_compare_dialog.py`：表格（每次
+  建议 / 新鲜度 / K / τ / L / 中档 Kp / 距当前）、对象模型趋势、一句结论；
+  没有下发按钮。
+- 新增 `test_suggest_compare.py` 13 例（新鲜度、归一化距离、空态、最新缺参不崩、漂移一致/反向/
+  15% 不误报、无漂移数据、文本边界、API 只读/参数校验/501/405、GUI 不下发）。
+  专项 13 passed；B0/B1 回归 44 passed；本轮工作区全量 **1096 passed / 6 skipped /
+  52 subtests / rc=0**（337.31 s；含并行 Pico 测试）。
+
 ### Added（建议历史与叠加视图，2026-11-18，卡92 / B1）
 
 - `pc/serialpid/suggest_history.py`：建议历史 JSONL（与 `model_drift.jsonl` 同目录、
