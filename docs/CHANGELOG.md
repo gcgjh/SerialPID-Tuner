@@ -80,8 +80,10 @@ B-01 / B-05 两项体验缺口收进版本历史。按用户决策**不挂 GitHu
   段 4 `IDLE→RUNNING→STEPPING→RUNNING`。证据 `docs/telemetry/2026-11-18/rehearsal-19094/`。
 - 边界：模拟器口径 PASS/OBSERVED ≠ 真机 PASS；第 5/6/8 步及段 2/3/4 物理部分仍只能插板确认。
 - 测试：`pc/tests/test_real_session.py` **17 passed**；干净 worktree @ `f3fc891` 全量
-  **1049 passed / 6 skipped / 52 subtests / rc=0**（200.66 s）。首次全量 1 failed 为并行
-  负载下 `test_malformed_content_length_is_400[-5]` 连接中断，单跑 3/3 通过、无并行重跑全绿。
+  **1049 passed / 6 skipped / 52 subtests / rc=0**（200.66 s）；末态 HEAD `32f1ffe`
+  全量 **1070 passed / 6 skipped / 52 subtests / rc=0**（205.89 s）。首次全量 1 failed
+  为并行负载下 `test_malformed_content_length_is_400[-5]` 连接中断，单跑 3/3 通过、
+  无并行重跑全绿。
 
 ### Changed（exe 重打，2026-11-18，卡86）
 
