@@ -163,8 +163,9 @@ static bool bsp_nvm_save(void *ctx, const pid_nvm_t *in) {
 static void bsp_system_reset(void *ctx) {
     (void)ctx;
 
-    /* 软复位整片 RP2040；USB 会重新枚举，上位机串口句柄需重开。 */
-    watchdog_reboot(0, 0, 0);
+    /* 软复位整片 RP2040；USB 会重新枚举，上位机串口句柄需重开。
+     * delay_ms 必须非 0：watchdog 的 load=0 不会触发，给 10 ms 让它复位。 */
+    watchdog_reboot(0, 0, 10);
     while (true) {
         tight_loop_contents();
     }

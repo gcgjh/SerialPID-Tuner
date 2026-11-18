@@ -34,7 +34,7 @@ mcu/pico/
 | `read_pv()` | 默认一阶惯性仿真 `K=0.45 / T=8 s`；`BOARD_SIM_PLANT=0` 时读 GPIO26 / ADC0，12 bit 线性映射 0..3.3 V → 0..100 |
 | `send_frame()` | `tud_cdc_n_connected(0)` 为真才写；`tud_cdc_n_write` + `tud_cdc_n_write_flush` |
 | `nvm_load/save()` | 2 MB Flash 末尾 4 KB 扇区；16 × 256 B 记录日志，magic + CRC16-Modbus 校验，只有写满 16 条才擦扇区 |
-| `system_reset()` | `watchdog_reboot(0, 0, 0)`，USB 重新枚举 |
+| `system_reset()` | `watchdog_reboot(0, 0, 10)`，10 ms 后整片复位，USB 重新枚举 |
 
 接收路径严格放在 `tud_task()` 之后：`tud_cdc_n_available()` 有多少读多少，
 每段交给 `pid_app_on_rx_block()`。TinyUSB 是协作式轮询，主循环每圈必须
@@ -103,9 +103,15 @@ python tools\pico_bringup.py --port COM6 --seconds 12
 | 3b 越界拒绝 | PASS | `Kp=1e9` 被拒（核心已做量程校验） |
 | 4 遥测 50 ms | PASS | 12 s 240 帧；固件 `t_ms` 均值 50.00 ms、抖动 0.0 ms |
 
-产物在 `docs/telemetry/2026-11-18/pico-run1/`：帧 JSONL、遥测 CSV、报告 MD。
-PC 侧收帧间隔抖动较大是 Windows USB CDC 批量上报造成的，不是固件节拍；
-判据只看固件 `t_ms`。
+产物在 `docs/telemetry/2026-11-18/pico-run1/`：帧 JSONL、遥测 CSV、报告 MD
+（最新报告 `pico_report_20261118_194140.md`）。PC 侧收帧间隔抖动较大是
+Windows USB CDC 批量上报造成的，不是固件节拍；判据只看固件 `t_ms`。
+
+另做了一次 NVM 跨复位抽查：SP 42.5 → `SP_SET 37.25` → 等 6.5 s → `RESET`
+→ 重开 COM6，首帧 `t_ms=5551`、SP=37.25，读回 PASS。记录见
+`pico_nvm_readback_20261118.txt`。这次抽查也确认 `watchdog_reboot(0,0,0)`
+的 `load=0` 不会触发复位，已改为 `watchdog_reboot(0,0,10)` 并重烧。
+
 
 ## 7. 已做 / 未做
 
@@ -113,5 +119,6 @@ PC 侧收帧间隔抖动较大是 Windows USB CDC 批量上报造成的，不是
 三层核心零改动、PC 全量回归。
 
 未做：第 5/6 步（无外接传感器/执行器，标“待外设”）、第 7 步阶跃、
-第 8 步掉电/NVM 跨复位、ADC 实测标定、PWM 示波器波形。NVM 日志已实现并
-在本轮 PID_SET 的 5 s 延迟保存中实测未扰动遥测节拍，但没有单独做跨复位读回。
+ADC 实测标定、PWM 示波器波形。NVM 日志已实现，并在本轮 PID_SET 的
+5 s 延迟保存中实测未扰动遥测节拍；跨复位读回另做了文本抽查（见第 6 节），
+但没有像首联那样落 CSV。
