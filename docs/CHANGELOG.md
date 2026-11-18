@@ -22,6 +22,21 @@ B-01 / B-05 两项体验缺口收进版本历史。按用户决策**不挂 GitHu
   `dist/SerialPID-Tuner-v0.2.4.exe`（SHA-256 `7d382d1b…8f6b`），已含卡77 的命令级
   ACK 与卡88 B0 只读建议链。旧包 `1e87…d90097f` 与 17:55 中间包 `8b00…fce1d9` 均作废。
 
+### Added（长稳断点续跑，2026-11-18，卡93）
+
+- `tools/soak_test.py`：每次采样后把已累计时长、分段边界、最后指标快照原子写
+  `<csv>.soak-state.json`（tmp + flush + fsync + os.replace）；同命令再次启动自动
+  收口上一段并从断点续跑，总时长为各段之和，`target=max(命令行, 状态)`。
+- 主 CSV 单文件追加，末尾加 `segment` 列；续跑段每段独立 `<stem>-segNN.api.csv`。
+  内存斜率 / 句柄 / 线程 / 渲染比只在段内计算，段间不拼基线；每段独立
+  `--segment-warmup-s`（默认 60 s）跳冷启动。
+- 报告固定写「**分段累计，不是连续 2 h**」，列每段起止、墙钟、判定窗口、结束原因；
+  总时长只用于是否达标。`tools/soak_analyze.py --state` 可按段复算。
+- 新增 8 例：原子写、Recorder 追加、两段/三段「中断→重启」累计 7200 s、
+  不同内存基线不混、分段报告、`--state` 复算；专项 34 passed。干净 worktree
+  @ `e2de7af` 全量 **1057 passed / 6 skipped / 52 subtests / rc=0**（194.09 s）。
+- 边界：分段累计不能冒充连续 2 h；要回答“连续第 2 小时是否退化”仍需一次不中断的 2 h。
+
 ### Added（工程门禁，2026-11-18，卡81）
 
 - `scripts/check_close.py`：每卡收尾只读三检 = 工作区净度 / `dist` 产物新鲜度 /
