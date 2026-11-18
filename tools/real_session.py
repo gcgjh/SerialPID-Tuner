@@ -117,8 +117,8 @@ IDLE_LABELS = {0: "IDLE", 1: "RUNNING", 2: "STEPPING"}
 PICO_VID = 0x2E8A
 PICO_PIDS = {
     0x0003: "BOOTSEL（UF2 拖拽态，不是应用 CDC）",
-    0x0005: "MicroPython / 常见 CDC（不是卡96 固件）",
-    0x000A: "卡96 固件口径的 CDC",
+    0x0005: "本仓库 Pico 固件（卡96 实现值；MicroPython 也可能复用同一 PID，以 PONG 为准）",
+    0x000A: "旧卡面口径，不是本仓库实现值",
 }
 PICO_BAUD_NOMINAL = 115200
 
@@ -518,8 +518,9 @@ def build_pico_plan(port: Optional[str], baud: int, budget_min: float,
     lines.append("")
     lines.append(f"- 端口：`{port or '（未指定，--pico 时按 VID:PID=2E8A 自动找）'}`")
     lines.append(f"- 波特率：`{baud}`（**名义值**：USB CDC 没有真实波特率，上位机设什么都通）")
-    lines.append("- 识别口径：`2E8A:000A` 是卡96 固件；`2E8A:0005` 多半是 MicroPython，"
-                 "PONG 不来先查固件；`2E8A:0003` 是 BOOTSEL，不能跑协议。")
+    lines.append("- 识别口径：`2E8A:0005` 是本仓库 Pico 固件（卡96 实现值；MicroPython 也可能"
+                 "复用同一 PID，PONG 能回 0x02 才是本固件）；`2E8A:0003` 是 BOOTSEL，"
+                 "不能跑协议；`2E8A:000A` 只是旧卡面口径，不是实现值。")
     lines.append("")
     lines.append(f"## 时间预算：{budget_min:g} 分钟（硬约束，超时记 SKIP 跳下一段）")
     lines.append("")
@@ -1659,9 +1660,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 return 2
             args.port = chosen["device"]
             print(f"Pico CDC：{chosen['device']}（2E8A:{chosen['pid']:04X}，{chosen['role']}）")
-            if chosen["pid"] != 0x000A:
-                print(f"  !! 卡96 固件口径是 2E8A:000A，当前 0x{chosen['pid']:04X}"
-                      f"（{chosen['role']}）：PONG 不来先确认烧的是哪个固件，别先怀疑接线。")
+            if chosen["pid"] == 0x000A:
+                print("  !! 当前实现值是 2E8A:0005；0x000A 只是旧卡面口径，"
+                      "若这确实是本仓库固件，核对 usb_descriptors.c 的 USB_PID。")
         if real:
             print(f"波特率 {args.baud} 是**名义值**（USB CDC 没有真实波特率，设什么都通）。")
 

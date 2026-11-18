@@ -39,7 +39,7 @@ B-01 三态与 B-05 曲线显隐 / 事件日志导出进版；按用户决策**�
 | 辨识（稳定部分） | 整段辨识 + 瞬态自动检测 / 截窗 / 报告；真机 19.6 min → `not_identifiable`（R² 0.161），878 s → `low_confidence`（K=0.193 / τ_eff=186 s / R² 0.9254）；真机 SP 阶跃正样本**未取得** |
 | 辨识（实验性） | 闭环两步辨识（卡67）：模拟器闭环 RMSE 降 95.7%，模拟器日常 R² 0.9849；真机 878 s 反而更差（R² 0.46–0.51，RMSE 降幅 −157%～−169%），仍 `low_confidence`；闭环永不进 `validated` |
 | IMC | 算法与界面已落地（`simc` / `rivera`，λ 1/2/3τ），文献算例锁公式；真机定性模型 IMC 三档超调 0%、调节时间 577/1145/1586 s；**仅 PC 模拟器验证，真机未验证** |
-| 真机 | ESP32：PONG / PID_ACK / 50.00 ms 遥测 / NVS 跨复位全部实测；B-01 的真机 PONG.status 仍 **OBSERVED 缺失**（P-05）；H750：仅 SWD 烧录与一次遥测，八步未完整跑通。**2026-11-18 卡97：首次枚举到 Pico `COM6`（`2E8A:0005`，MicroPython 口径），HEAD 仍无 `mcu/pico/` 固件提交（卡96 未入库，工作区仅有未提交源码与 UF2、未烧录）**，Pico 只完成 PC 侧适配与 TCP 干跑，六段真机未执行；P-01/P-02/P-03/P-05 保持待真机，P-04 是 PC 环境项、不等板子 |
+| 真机 | ESP32：PONG / PID_ACK / 50.00 ms 遥测 / NVS 跨复位全部实测；B-01 的真机 PONG.status 仍 **OBSERVED 缺失**（P-05）；H750：仅 SWD 烧录与一次遥测，八步未完整跑通。**2026-11-18 卡96/97：Pico 固件入库（`d256951`）并真机首联 1–4 PASS（`pico-run1`）**，卡97 交付 PC 侧会话适配与 TCP 干跑；八步 5/6/8、阶跃、IMC、PONG IDLE 六段未执行（需主人在场）；P-01/P-02/P-03/P-05 仍未闭合，P-04 是 PC 环境项、不等板子 |
 | 长稳 | 4 h 档完成（0.9 MB/h、渲染比 1.07、坏帧 0）；8 h 档 2.47 h 后用户决策关机中止；卡84 的 2 h 档只跑到 **1.54 h**（23:22 关机截断，非崩溃/非正常收尾），**不得写成“2 h 通过”或“8 h 通过”** |
 
 ## 辨识能力（本版重点，按置信分级）
@@ -66,16 +66,17 @@ B-01 三态与 B-05 曲线显隐 / 事件日志导出进版；按用户决策**�
     报告标“非真机”，判 OBSERVED/SKIP，不给 PASS）。
   - 刷机：`esptool` 三段写入 + `--before=no-reset`；CH340 `VID:PID=1A86:7523`，不写死 COM 号。
 - **第三路线：Pico RP2040（卡97 起，`docs/PICO_SESSION.md`）**
-  - 2026-11-18 首次枚举到 `COM6`（`VID:PID=2E8A:0005`，MicroPython/常见 CDC 口径），
-    **HEAD 内没有 `mcu/pico/` 提交**（卡96 未入库；工作区有并行卡的未提交源码与 UF2，
-    未烧录），所以只是"看到了 Raspberry Pi 设备"，不是"本工程固件首联 PASS"。
+  - 2026-11-18 卡96 固件入库（`d256951`），`COM6 = 2E8A:0005`（实现值，卡面 000A 是旧口径）；
+    真机首联 **1–4 PASS**：链路通路 60 帧、PONG `fw_ver=0x02`、PID_ACK 四参一致、
+    240 帧/12 s 且 `t_ms` 间隔 50.00 ms（`docs/telemetry/2026-11-18/pico-run1/`）。
   - 已就绪：`tools/real_session.py --pico` 按 `2E8A` 自动挑唯一 CDC、名义波特率说明、
     `--budget-min` 逐段超时记 SKIP、`--skip-peripherals` 标「待外设」、
     `--profile pico30`（SP 32→36、缩短保持段）、`--check-plan` 只打印计划。
   - 干跑：`docs/telemetry/2026-11-18/pico-dryrun-19098/`、`pico-budget-19100/`，
     报告标「非真机｜载体：Pico（TCP 干跑：CDC 未参与）」，不计真机验收。
   - 真机六段（前置/首联/阶跃/IMC/PONG IDLE/掉电，30 分钟硬预算）**未执行**；
-    差卡96 固件入库 + 烧录 + 主人在场。
+    差的是主人在场（第 8 步人工断电、阶跃/IMC 写参数），不是固件或端口。
+    命令与逐段判据见 `docs/PICO_SESSION.md`。
 - **备：H750（`mcu/h7_board/`）**
   - 已修两处 USART1 初始化（`USART1SEL=D2PCLK2`、检查 `HAL_UART_Receive_IT` 返回值），SIM 重编 16,948 B / 0 警告。
   - 恢复条件：插回 WCH-Link（`1A86:8011`），`pyocd flash -t stm32h750xx --erase sector` 回烧后重跑

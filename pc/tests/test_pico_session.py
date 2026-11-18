@@ -42,11 +42,13 @@ def _dict_port(device, pid, description="USB 串行设备"):
             "description": description, "role": real_session.PICO_PIDS.get(pid, "")}
 
 
-def test_pico_pid_vocabulary_separates_bootsel_firmware_and_micropython():
+def test_pico_pid_vocabulary_matches_firmware_implementation():
     roles = real_session.PICO_PIDS
     assert "BOOTSEL" in roles[0x0003]
+    # 卡96 实现值是 0x0005（不是卡面写的 0x000A）；MicroPython 可能复用同一 PID。
+    assert "本仓库" in roles[0x0005]
     assert "MicroPython" in roles[0x0005]
-    assert "固件" in roles[0x000A]
+    assert "不是本仓库" in roles[0x000A]
     assert real_session.PICO_VID == 0x2E8A
 
 
@@ -91,7 +93,8 @@ def test_plan_text_states_budget_nominal_baud_and_peripheral_skips():
     assert "30 分钟" in text
     assert "名义值" in text
     assert "待外设" in text
-    assert "2E8A:000A" in text
+    assert "2E8A:0005" in text
+    assert "0x02" in text
     assert "断电 10 s" in text
 
 
