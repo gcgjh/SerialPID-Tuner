@@ -855,6 +855,40 @@ SKIP，不消耗答案。
   卡 69/B-01 PONG.status、H750 USART1 可选回烧。插板后按本节命令一次跑完；0 串口时
   不得把干跑结果写成“已唤醒”。
 
+**2026-11-18 复核（卡 83，真机线唤醒检查）**
+
+- **2026-11-18 13:06:40**，项目 venv（pyserial 3.5）只读枚举
+  `serial.tools.list_ports.comports()`：**0**，无 CH340（`1A86:7523`）、无 COM 号。
+  ESP32 板未插回，H750 的 WCH-Link 也未枚举到；P-05 保持 **BLOCKED**，五段真机会话
+  **未执行**，会话清单保持“就绪待执行”，等主人在场后按本节命令跑一小时。
+- `tools/real_session.py` 用 `tools/fake_mcu.py --port 19083` 五段干跑，
+  `--baseline 2 --hold 4 --tail 1 --telemetry 3 --imc-hold 3`，**退出码 0**；报告
+  `docs/telemetry/2026-11-18/dryrun-19083-full/real_session_report_20261118_130516.md`
+  首行标“非真机”。第 1 段 5/6/8 为 SKIP（无传感器 / 按 `s` / TCP 不能断电），
+  第 2 段 220 行，第 3 段 259 样本、`low_confidence` 下仍完成下发与录制，
+  第 4 段 `IDLE → RUNNING → STEPPING → RUNNING`。全部只判 OBSERVED/SKIP，不得贴进 §8.3。
+
+积压项与脚本覆盖逐项对照（无新增、无遗漏）：
+
+| 积压项 | 会话段 / 覆盖 | 2026-11-18 干跑结果 |
+| --- | --- | --- |
+| 八步 5 反馈 PV | 段 1，`wizard.step5()` | SKIP（无传感器/无可改变被测量） |
+| 八步 6 输出 OUT | 段 1，`wizard.step6()` | SKIP（操作人回答 `s`，不驱动执行器） |
+| 八步 7 闭环阶跃 | 段 1 自动阶跃 + 段 2 考卷 | OBSERVED（事件 2 个，SP 30→50，RUNNING→DONE 5031 ms） |
+| 八步 8 掉电重启 | 段 1，`wizard.step8()` | SKIP（TCP 模拟器不能断电，不适用） |
+| 卡 66 阶跃考卷 | 段 2 | OBSERVED，220 数据行（CSV 221 行含表头） |
+| 卡 68 IMC 真机 OBSERVED | 段 3（辨识 → IMC → 下发 → 录制） | OBSERVED，259 样本；`not_identifiable` 降级到低置信模型，回答 `y` 后完成下发 |
+| 卡 69 / B-01 PONG.status 三态 | 段 4（PONG / STEP 事件） | OBSERVED，`IDLE → RUNNING → STEPPING → RUNNING` |
+| H750 USART1 可选回烧（`aada70a`） | **不在** `real_session.py` 五段内，设计上不自动执行 | SKIP，保持低优先级可选；WCH-Link 不在位，不假装做过 |
+
+- 结论：`real_session.py` 对四类真机积压（八步 5/6/8、阶跃考卷、IMC、PONG 三态）都有
+  对应段与分支，未发现脚本漏项；H750 回烧本就不在会话包范围内，单列为可选 SKIP。
+  本轮没有打开任何 COM、没有烧录、没有真机会话；干跑结果不能当“已唤醒”。
+- 全量回归：干净 HEAD `f3251d7` 工作树，`QT_QPA_PLATFORM=offscreen python -m pytest -q`：
+  **989 passed / 6 skipped / 52 subtests passed**，167.08 s，rc=0。卡 77 记的 995 passed
+  含未跟踪的 `pc/tests/test_b13_criterion.py` 6 例；干净树不含，差 6 属预期。
+- `tools/real_session.py` 自 `a0bafc2`（2026-11-08）后无提交改动；本次五段干跑仍退出码 0。
+
 ---
 
 ## 9. ESP32 路线（ESP-IDF 移植，与 H750 并列）

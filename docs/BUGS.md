@@ -145,6 +145,10 @@ B-21 原为卡58 收口时补登的第三条（多文件组合跑的原生 abort
 > 报告 `docs/telemetry/2026-11-18/dryrun-19083-full/real_session_report_20261118_130516.md`；
 > 第 2 段 220 行、第 3 段 259 样本、第 4 段 `IDLE → RUNNING → STEPPING → RUNNING`；
 > 报告首行标“非真机”，只能判 OBSERVED/SKIP，不能计入本条的验收。
+> 全量回归（干净 HEAD `f3251d7` 工作树，`QT_QPA_PLATFORM=offscreen pytest -q`）：
+> **989 passed / 6 skipped / 52 subtests passed**，167.08 s，rc=0。卡 77 记的 995 passed
+> 含未跟踪的 `pc/tests/test_b13_criterion.py` 6 例；干净树不含，差 6 属预期，不是回归。
+> `tools/real_session.py` 自 `a0bafc2`（2026-11-08）后无提交改动，本次干跑确认仍可用。
 >
 > **2026-11-18 13:08 终核（卡 85）**：再次只读枚举 `serial.tools.list_ports.comports()`
 > 仍为 **0**，PnP 无 CH340（`1A86:7523`）/ CP210 / FTDI / USB-SERIAL / WCH-Link
