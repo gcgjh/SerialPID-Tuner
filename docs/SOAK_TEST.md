@@ -49,9 +49,10 @@
 
 `t_s / event / rss_mb / traced_mb / handles / threads / render_ms / rtt_ms / fps /
 rx_frames / tx_frames / bad_frames / trace_frames / plot_points / buffer_points / log_rows / connected / errors /
-api_calls / api_fails / ident_runs / ident_ok`
+api_calls / api_fails / ident_runs / ident_ok / segment`
 
 - 末尾四列是卡73 追加的 API 负载计数（旧 CSV 不受影响：只追加，不改既有列序）；
+- 最后的 `segment` 是卡93 的分段编号（首段 1，续跑段 2、3…；旧 CSV 无此列按单段处理）；
 
 - 默认 10 s 一次（`--sample-every`）：高频采样本身会扰动结果；
 - 事件时刻（param / step-start / step-stop / disconnect / reconnect / warmup-end / end）
@@ -97,6 +98,67 @@ P50 反映常态、P95 包含失败）。
   结束（含异常路径）恢复；
 - 异常：任何回调异常都写 `<csv>.errors.log` 并计数，**不中断长跑、也不吞掉**；
 - 默认离屏（`--offscreen` 等价行为）：挂机窗口不会被人误点关闭；需要看真实窗口加 `--show`。
+
+### 断点续跑（卡93）：关机也能继续攒时长
+
+2 h 标准长稳第三次被关机截断在 1.54 h。现在的做法不是“等一个不会关机的时段”，
+而是让脚本自己扛关机：**每次采样后原子落盘状态，下次用同一条命令启动就从断点累计**。
+
+```powershell
+python tools/soak_test.py --hours 2 `
+  --out docs/soak/soak-2h.csv `
+  --summary docs/soak/soak-2h.md `
+  --api
+```
+
+- 第 1 次跑到 1.54 h 被关机：状态文件和 CSV 都已经有 1.54 h 的数据。
+- 开机后**原样再执行一次上面这条命令**：脚本读 `docs/soak/soak-2h.soak-state.json`，
+  把上一段标成 `interrupted`，从 1.54 h 处继续，再跑 0.46 h 即累计到 2 h。
+- 想开新的一轮：换 `--out`（状态文件跟着 CSV 基名走），或删掉对应 `.soak-state.json`。
+
+**状态与文件**
+
+- 状态文件 = 主 CSV 同基名 + `.soak-state.json`，例如 `soak-2h.csv` →
+  `soak-2h.soak-state.json`；`--out` 一改就是另一轮，不会误续。
+- 状态内容：`version / mode / target_s / created_at / updated_at / total_s /
+  segments[] / last_sample`。每段记 `index / started_at / ended_at / start_t_s /
+  elapsed_s / end_reason / samples / last_t_s / csv / api_csv / metrics`。
+- **原子写**：同目录临时文件 `path.tmp.<pid>.<time_ns>` → `flush` → `os.fsync` →
+  `os.replace`。进程在写状态时被杀，旧状态仍完整，不会留下半截 JSON。
+- 状态每采样写一次（默认 10 s），CSV 每行也立即 flush；关机的损失上限是一个采样周期。
+
+**分段语义（必须看清）**
+
+- 总时长 = 各段 `elapsed_s` 之和；`target_s = max(命令行目标, 状态里的目标)`，
+  防止第二次用默认 1 h 把原来的 2 h 缩短。
+- 内存平台期斜率、句柄漂移、线程漂移、渲染前后半比**只在段内 rows 上算**；
+  段间不拼基线、不跨段回归。每段前 `--segment-warmup-s`（默认 60 s）单独跳过冷启动。
+- 主 CSV **单文件追加**，末尾加 `segment` 列标识段号；不拆多个主 CSV，方便直接画全局曲线。
+- API 事件每段独立一个文件：首段 `<stem>.api.csv`，续跑段
+  `<stem>-segNN.api.csv`；报告逐段汇总，不把两段延迟混成一个 P95。
+- 报告标题固定写「**分段累计，不是连续 2 h**」，并列出每段起止、墙钟、判定窗口、
+  结束原因（`target / interrupted / ended_early`）。**总时长只用于“是否达标”**，
+  不能用来声称“连续 2 h 通过”。
+- 要回答“连续第 2 小时是否退化”，仍必须跑一次不中断的连续 2 h；分段累计只能回答
+  “每段各自是否平稳、总墙钟是否攒够”。
+
+**完成后的保护**
+
+- 已达标且报告已存在：再用同命令启动会直接退出，提示“不重复追加”；换 `--out`
+  或删状态才开新轮。
+- 已达标但报告缺失：允许补一个 0.1 s 段生成报告。
+- 旧 CSV 没有 `segment` 列：按单段处理；不要拿旧 CSV 配多段状态硬套。
+
+**复算**
+
+```powershell
+python tools/soak_analyze.py --csv docs/soak/soak-2h.csv `
+  --state docs/soak/soak-2h.soak-state.json `
+  --out docs/soak/soak-2h-recheck.md
+```
+
+`--state` 存在时走分段复算；不传 `--state` 仍是原来的单段复算。
+若直接把多段 CSV 当单段分析，会把不同内存基线拼成假斜率——这是禁止的。
 
 ## 三、实测
 

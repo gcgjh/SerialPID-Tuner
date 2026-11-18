@@ -351,3 +351,162 @@ def test_api_flags_default_off_and_have_intervals():
     assert args.api_write_every == pytest.approx(60.0)
     assert args.ident_every == pytest.approx(600.0)
     assert args.api_token                       # 非空：默认就走 X-Token 路径
+
+
+# ---------------------------------------------------------------- 断点续跑（卡93）
+
+
+def _segment_rows(start_s: float, end_s: float, segment: int, rss_mb: float,
+                  step_s: float = 60.0):
+    rows = _rows(end_s - start_s, step_s=step_s, rss_fn=lambda _t: rss_mb)
+    if rows and rows[-1]["t_s"] < end_s - start_s - 1e-9:
+        tail = dict(rows[-1])
+        tail["t_s"] = round(end_s - start_s, 1)
+        rows.append(tail)
+    for row in rows:
+        row["t_s"] = round(start_s + row["t_s"], 1)
+        row["segment"] = segment
+    return rows
+
+
+def test_checkpoint_atomic_write_leaves_no_temp_file(tmp_path):
+    path = tmp_path / "run.soak-state.json"
+    state = soak.new_checkpoint("soak", 7200.0)
+    soak.begin_segment(state, 1, 0.0, "docs/soak/run.csv")
+    soak.update_segment_from_row(state, {"t_s": 10.0, "rss_mb": 100.0, "errors": 0})
+    soak.save_checkpoint(str(path), state)
+    loaded = soak.load_checkpoint(str(path))
+    assert loaded["total_s"] == pytest.approx(10.0)
+    assert loaded["segments"][0]["end_reason"] == "running"
+    assert not list(tmp_path.glob("*.tmp.*"))
+
+
+def test_recorder_append_keeps_previous_rows_and_header(tmp_path):
+    path = tmp_path / "run.csv"
+    rec = soak.Recorder(str(path))
+    rec.write({"t_s": 0.0, "segment": 1, "rss_mb": 100.0})
+    rec.write({"t_s": 10.0, "segment": 1, "rss_mb": 100.1})
+    rec.close()
+
+    rec2 = soak.Recorder(str(path), append=True)
+    assert len(rec2.rows) == 2
+    rec2.write({"t_s": 20.0, "segment": 2, "rss_mb": 500.0})
+    rec2.close()
+    with open(path, encoding="utf-8", newline="") as fh:
+        data = list(csv.DictReader(fh))
+    assert len(data) == 3
+    assert data[-1]["segment"] == "2"
+    assert tuple(data[0].keys()) == soak.COLUMNS
+
+
+def test_resume_marks_unfinished_segment_interrupted_and_never_shortens_target(tmp_path):
+    path = tmp_path / "run.soak-state.json"
+    state = soak.new_checkpoint("soak", 7200.0)
+    soak.begin_segment(state, 1, 0.0, "docs/soak/run.csv")
+    soak.update_segment_from_row(state, {"t_s": 5544.0, "rss_mb": 100.0})
+    soak.save_checkpoint(str(path), state)
+
+    resumed, total = soak.prepare_resume(str(path), "soak", 3600.0)
+    assert total == pytest.approx(5544.0)
+    assert resumed["target_s"] == pytest.approx(7200.0)    # 不允许被默认 1h 缩短
+    assert resumed["segments"][0]["end_reason"] == "interrupted"
+    assert "未收到 end" in resumed["segments"][0]["end_note"]
+
+
+def test_resume_reconciles_last_csv_row_when_state_write_was_cut(tmp_path):
+    state = soak.new_checkpoint("soak", 7200.0)
+    soak.begin_segment(state, 1, 0.0, "docs/soak/run.csv")
+    soak.update_segment_from_row(state, {"t_s": 10.0, "rss_mb": 100.0})
+    soak.reconcile_last_segment(state, [{"t_s": 10.0, "segment": 1},
+                                        {"t_s": 20.0, "segment": 1}])
+    assert state["total_s"] == pytest.approx(20.0)
+    assert state["segments"][0]["last_t_s"] == pytest.approx(20.0)
+
+
+def test_two_restarts_accumulate_to_two_hours_and_judge_each_segment(tmp_path):
+    state_path = tmp_path / "run.soak-state.json"
+    state = soak.new_checkpoint("soak", 7200.0)
+    rows = []
+    splits = [(0.0, 5544.0), (5544.0, 6444.0), (6444.0, 7200.0)]
+    for index, (start, end) in enumerate(splits, start=1):
+        soak.begin_segment(state, index, start, "docs/soak/run.csv")
+        for row in _segment_rows(start, end, index, 100.0 + index * 200.0):
+            rows.append(row)
+            soak.update_segment_from_row(state, row)   # 每次采样即落盘
+        soak.save_checkpoint(str(state_path), state)
+        if index < len(splits):
+            # 模拟被关机：不写 end，下次启动 prepare_resume 收口
+            state, total = soak.prepare_resume(str(state_path), "soak", 7200.0)
+            assert total == pytest.approx(end)
+        else:
+            soak.finish_segment(state, "target")
+            soak.save_checkpoint(str(state_path), state)
+
+    loaded = soak.load_checkpoint(str(state_path))
+    assert loaded["total_s"] == pytest.approx(7200.0)
+    assert [s["end_reason"] for s in loaded["segments"]] == [
+        "interrupted", "interrupted", "target"
+    ]
+    summary = soak.summarize_segmented(
+        rows, {"mode": "soak", "sample_every": 60.0, "target_s": 7200.0},
+        loaded, segment_warmup_s=60.0,
+    )
+    assert summary["target_met"] is True
+    assert summary["total_s"] == pytest.approx(7200.0)
+    # 三段基线分别 300/500/700 MB；若跨段混算，斜率会爆掉。每段独立必须都平稳。
+    assert [s["summary"]["rss"]["verdict"] for s in summary["segments"]] == [
+        "平稳", "平稳", "平稳"
+    ]
+    assert summary["segments"][0]["summary"]["rss"]["slope_mb_per_hour"] == pytest.approx(0.0)
+    assert summary["verdict"].startswith("分段累计达标")
+
+
+def test_segmented_report_explicitly_says_not_continuous_two_hours(tmp_path):
+    state = soak.new_checkpoint("soak", 7200.0)
+    rows = _segment_rows(0.0, 7200.0, 1, 100.0)
+    soak.begin_segment(state, 1, 0.0, "docs/soak/run.csv")
+    for row in rows:
+        soak.update_segment_from_row(state, row)
+    soak.finish_segment(state, "target")
+    summary = soak.summarize_segmented(rows, {"mode": "soak"}, state, segment_warmup_s=0.0)
+    text = soak.format_segmented_summary_md(
+        {"mode": "soak", "checkpoint": "docs/soak/run.soak-state.json",
+         "segment_warmup_s": 0.0}, summary
+    )
+    assert "分段累计" in text
+    assert "不是连续 2 h" in text
+    assert "段 1" in text
+    assert "连续第 2 小时" in text
+
+
+def test_segment_warmup_cli_defaults_to_sixty_seconds():
+    parser = soak._build_parser()
+    args = parser.parse_args(["--minutes", "5"])
+    assert args.segment_warmup_s == pytest.approx(60.0)
+
+
+def test_segmented_analyze_reads_state_and_reports_not_continuous(tmp_path):
+    _spec2 = importlib.util.spec_from_file_location("soak_analyze", _TOOLS / "soak_analyze.py")
+    analyze = importlib.util.module_from_spec(_spec2)
+    _spec2.loader.exec_module(analyze)
+
+    csv_path = tmp_path / "run.csv"
+    state_path = tmp_path / "run.soak-state.json"
+    rec = soak.Recorder(str(csv_path))
+    state = soak.new_checkpoint("soak", 7200.0)
+    for index, (start, end) in enumerate([(0.0, 3600.0), (3600.0, 7200.0)], start=1):
+        soak.begin_segment(state, index, start, str(csv_path))
+        for row in _segment_rows(start, end, index, 100.0 + index * 100.0):
+            rec.write(row)
+            soak.update_segment_from_row(state, row)
+        soak.finish_segment(state, "target")
+    soak.save_checkpoint(str(state_path), state)
+    rec.close()
+
+    out = tmp_path / "recheck.md"
+    assert analyze.main(["--csv", str(csv_path), "--state", str(state_path),
+                         "--out", str(out), "--mode", "soak"]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "分段累计" in text
+    assert "不是连续 2 h" in text
+    assert "段 2" in text

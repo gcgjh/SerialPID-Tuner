@@ -14,6 +14,10 @@
 
 ``--api`` 省略时只出主表判定（不含 API / 辨识小节）。CSV 的列名沿用
 ``soak_test.COLUMNS``；多出来的列（如 ``t_s`` 之外的 ``wall``）原样保留。
+
+卡93 起支持断点续跑的分段 CSV：传 ``--state``（或默认同基名
+``.soak-state.json``）时按段各自判定，总时长只做达标判断；不传状态仍按
+原来的单段口径复算。直接把多段 CSV 当单段分析会把不同基线拼成假斜率，不要这么做。
 """
 
 from __future__ import annotations
@@ -105,12 +109,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("--csv", required=True, help="主采样 CSV（soak_test 的输出）")
-    parser.add_argument("--api", default="", help="API 事件 CSV；省略则不出 API 小节")
+    parser.add_argument("--state", default="",
+                        help="断点状态 JSON（分段累计时必填；默认同基名 .soak-state.json）")
+    parser.add_argument("--api", default="", help="API 事件 CSV；省略则不出 API 小节（单段报告用）")
     parser.add_argument("--out", default="", help="Markdown 输出；省略打印到 stdout")
     parser.add_argument("--mode", default="标准长稳", help="报告标题里的模式名")
     parser.add_argument("--started-at", default="", help="起跑时间（CSV 里不含墙钟）")
     parser.add_argument("--load", default="", help="负载描述（一行）")
     parser.add_argument("--warmup-s", type=float, default=60.0, help="判定窗口跳过的启动预热秒数")
+    parser.add_argument("--segment-warmup-s", type=float,
+                        default=soak.DEFAULT_SEGMENT_WARMUP_S,
+                        help="分段累计时每段自己的冷启动预热秒数")
     parser.add_argument("--meta-json", default="", help="可选 JSON，覆盖 meta 字段（platform/python/qt 等）")
     parser.add_argument("--sample-every", type=float, default=0.0,
                         help="采样间隔（秒）；0=按 CSV 时间列的中位间隔推断")
@@ -123,23 +132,40 @@ def main(argv: Optional[List[str]] = None) -> int:
             extra = json.load(fh)
 
     rows = read_csv(args.csv)
+    state_path = args.state or soak.checkpoint_path_for(args.csv)
+    state = soak.load_checkpoint(state_path) if os.path.exists(state_path) else None
     meta = build_meta(args.csv, args.mode, args.started_at, args.load,
                       args.warmup_s, extra)
+    if state is not None:
+        meta["target_s"] = state.get("target_s")
+        meta["checkpoint"] = os.path.relpath(
+            os.path.abspath(state_path), os.path.join(_HERE, "..")
+        )
+        meta["segment_warmup_s"] = args.segment_warmup_s
+        meta["segmented"] = len(state.get("segments", [])) > 1
     if args.sample_every > 0:
         meta["sample_every"] = args.sample_every
     else:
         meta["sample_every"] = _sample_every(rows) or "—"
 
-    summary = soak.summarize(rows, meta)
-    if args.api:
-        events = read_csv(args.api)
-        summary["api"] = soak.summarize_api(events)
-        summary["verdict"] = soak._overall_verdict(summary)
+    if state is not None:
+        summary = soak.summarize_segmented(
+            rows, meta, state, segment_warmup_s=args.segment_warmup_s
+        )
+        text = soak.format_segmented_summary_md(meta, summary)
+    else:
+        summary = soak.summarize(rows, meta)
+        if args.api:
+            events = read_csv(args.api)
+            summary["api"] = soak.summarize_api(events)
+            summary["verdict"] = soak._overall_verdict(summary)
+        text = soak.format_summary_md(meta, summary)
 
-    text = soak.format_summary_md(meta, summary)
     text += "\n## 数据来源\n\n"
     text += f"- 主采样：`{args.csv}`（{len(rows)} 行）\n"
-    if args.api:
+    if state is not None:
+        text += f"- 断点状态：`{state_path}`（{len(state.get('segments', []))} 段）\n"
+    elif args.api:
         text += f"- API 事件：`{args.api}`（{len(read_csv(args.api))} 行）\n"
     text += ("- 本报告由 `tools/soak_analyze.py` 用 `tools/soak_test.py` 的同一套阈值"
              "复算生成，阈值定义以该文件为准。\n")

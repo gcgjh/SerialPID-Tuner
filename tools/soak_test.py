@@ -80,7 +80,15 @@ COLUMNS = (
     "api_fails",
     "ident_runs",
     "ident_ok",
+    # 卡93：分段编号（断点续跑时每段一个号；旧 CSV 没有此列时按单段处理）
+    "segment",
 )
+
+#: 断点状态文件名后缀（与 CSV 同基名）
+CHECKPOINT_SUFFIX = ".soak-state.json"
+STATE_VERSION = 1
+#: 分段续跑时每段自己的冷启动预热窗口（秒）；段内判定跳过，跨段不混
+DEFAULT_SEGMENT_WARMUP_S = 60.0
 
 #: API 事件表（独立文件、独立写者）：一行一次调用
 API_EVENT_COLUMNS = ("t_s", "kind", "code", "ms", "ok", "detail")
@@ -109,19 +117,41 @@ IDENT_OK_RATE_WARN = 0.9
 
 
 class Recorder:
-    """边跑边写的 CSV 记录器：每行立即 flush，进程被杀也留得下已有数据。"""
+    """边跑边写的 CSV 记录器：每行立即 flush，进程被杀也留得下已有数据。
 
-    def __init__(self, path: str, columns: tuple = COLUMNS) -> None:
+    ``append=True`` 用于断点续跑：读回已有行，接着原文件追加，不重复表头。
+    """
+
+    def __init__(self, path: str, columns: tuple = COLUMNS, append: bool = False) -> None:
         self.path = path
         self.columns = tuple(columns)
         directory = os.path.dirname(os.path.abspath(path))
         if directory:
             os.makedirs(directory, exist_ok=True)
-        self._fh = open(path, "w", encoding="utf-8", newline="")
-        self._writer = csv.DictWriter(self._fh, fieldnames=list(self.columns), extrasaction="ignore")
-        self._writer.writeheader()
-        self._fh.flush()
         self.rows: List[Dict[str, Any]] = []
+        existing = append and os.path.exists(path) and os.path.getsize(path) > 0
+        if existing:
+            self.rows = _read_csv_rows(path)
+            self._fh = open(path, "a", encoding="utf-8", newline="")
+            # 被杀时最后一行可能只写了一半；先补换行，避免续跑首行粘在半行后。
+            try:
+                with open(path, "rb") as probe:
+                    probe.seek(-1, os.SEEK_END) if os.path.getsize(path) else None
+                    last = probe.read(1)
+                if last and last != b"\n":
+                    self._fh.write("\n")
+            except OSError:
+                pass
+            self._writer = csv.DictWriter(
+                self._fh, fieldnames=list(self.columns), extrasaction="ignore"
+            )
+        else:
+            self._fh = open(path, "w", encoding="utf-8", newline="")
+            self._writer = csv.DictWriter(
+                self._fh, fieldnames=list(self.columns), extrasaction="ignore"
+            )
+            self._writer.writeheader()
+        self._fh.flush()
 
     def write(self, row: Dict[str, Any]) -> None:
         self._writer.writerow({key: _cell(row.get(key)) for key in self.columns})
@@ -135,12 +165,227 @@ class Recorder:
             pass
 
 
+def _read_csv_rows(path: str) -> List[Dict[str, Any]]:
+    """读回已有采样 CSV；丢到最后一行半截时不让它污染续跑。"""
+    rows: List[Dict[str, Any]] = []
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            for row in csv.DictReader(fh):
+                if row.get("t_s") in (None, ""):
+                    continue
+                rows.append(dict(row))
+    except (OSError, csv.Error):
+        return []
+    return rows
+
+
 def _cell(value: Any) -> Any:
     if value is None:
         return ""
     if isinstance(value, float):
         return f"{value:.3f}"
     return value
+
+
+# ---------------------------------------------------------------- 断点状态（卡93）
+
+#: 每次采样后写进状态文件的指标（“累计值”只保存最后快照，完整序列仍在 CSV）
+STATE_METRIC_KEYS = (
+    "rss_mb", "traced_mb", "handles", "threads", "render_ms", "rtt_ms", "fps",
+    "rx_frames", "tx_frames", "bad_frames", "trace_frames", "plot_points",
+    "buffer_points", "log_rows", "connected", "errors",
+    "api_calls", "api_fails", "ident_runs", "ident_ok",
+)
+
+
+def checkpoint_path_for(csv_path: str) -> str:
+    """状态文件与 CSV 同基名：改 ``--out`` 就是另一轮，不会误续。"""
+    return os.path.splitext(os.path.abspath(csv_path))[0] + CHECKPOINT_SUFFIX
+
+
+def _now_text() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def new_checkpoint(mode: str, target_s: float) -> Dict[str, Any]:
+    now = _now_text()
+    return {
+        "version": STATE_VERSION,
+        "mode": str(mode),
+        "target_s": round(float(target_s), 1),
+        "created_at": now,
+        "updated_at": now,
+        "total_s": 0.0,
+        "segments": [],
+        "last_sample": {},
+    }
+
+
+def save_checkpoint(path: str, state: Dict[str, Any]) -> None:
+    """原子写：先写同目录临时文件并 fsync，再 os.replace，断电不留半截。"""
+    directory = os.path.dirname(os.path.abspath(path))
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}.{time.time_ns()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False, indent=2, default=str)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:  # pragma: no cover - 清理失败不盖住原异常
+            pass
+
+
+def load_checkpoint(path: str) -> Optional[Dict[str, Any]]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            state = json.load(fh)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(state, dict) or state.get("version") != STATE_VERSION:
+        return None
+    segments = state.get("segments")
+    if not isinstance(segments, list) or not segments:
+        return None
+    return state
+
+
+def _segment_elapsed(seg: Dict[str, Any]) -> float:
+    value = seg.get("elapsed_s")
+    if value not in (None, ""):
+        try:
+            return max(0.0, float(value))
+        except (TypeError, ValueError):
+            pass
+    try:
+        start = float(seg.get("start_t_s") or 0.0)
+        last = float(seg.get("last_t_s") or start)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, last - start)
+
+
+def checkpoint_total_s(state: Optional[Dict[str, Any]]) -> float:
+    if not state:
+        return 0.0
+    return round(sum(_segment_elapsed(seg) for seg in state.get("segments", [])), 1)
+
+
+def reconcile_last_segment(state: Dict[str, Any], rows: List[Dict[str, Any]]) -> None:
+    """CSV 已落盘、状态还没来得及写的一行，续跑时用 CSV 把它补回状态。
+
+    采样顺序是 CSV → 状态；在这两步之间被关机，状态会少最后一行。这里只补
+    最后一段的 ``last_t_s / elapsed_s``，不改指标基线，也不跨段。
+    """
+    segments = state.get("segments") or []
+    if not segments or not rows:
+        return
+    seg = segments[-1]
+    index = int(seg.get("index") or 1)
+    selected = []
+    for row in rows:
+        try:
+            row_index = int(float(row.get("segment") or 1))
+        except (TypeError, ValueError):
+            row_index = 1
+        if row_index == index or (len(segments) == 1 and "segment" not in row):
+            selected.append(row)
+    if not selected:
+        return
+    try:
+        last = max(float(row.get("t_s") or 0.0) for row in selected)
+    except (TypeError, ValueError):
+        return
+    start = float(seg.get("start_t_s") or 0.0)
+    if last > float(seg.get("last_t_s") or 0.0):
+        seg["last_t_s"] = round(last, 1)
+        seg["elapsed_s"] = round(max(0.0, last - start), 1)
+        state["total_s"] = checkpoint_total_s(state)
+        state["updated_at"] = _now_text()
+
+
+def prepare_resume(
+    path: str, mode: str, target_s: float
+) -> tuple[Optional[Dict[str, Any]], float]:
+    """读状态并收口上一段：退出过程没写 ``end`` 的段一律标 interrupted。
+
+    返回 ``(state, 已完成秒数)``；没有状态返回 ``(None, 0)``。总时长只由各段
+    墙钟相加，不把上一段的指标基线带进下一段。
+    """
+    state = load_checkpoint(path)
+    if state is None:
+        return None, 0.0
+    if str(state.get("mode")) != str(mode):
+        raise ValueError(f"断点状态模式不一致：{state.get('mode')!r} != {mode!r}")
+    for seg in state.get("segments", []):
+        if seg.get("end_reason") == "running":
+            seg["end_reason"] = "interrupted"
+            seg["ended_at"] = state.get("updated_at") or _now_text()
+            seg["elapsed_s"] = round(_segment_elapsed(seg), 1)
+            seg["end_note"] = "进程退出/关机，未收到 end"
+    state["target_s"] = round(max(float(target_s), float(state.get("target_s") or 0.0)), 1)
+    state["total_s"] = checkpoint_total_s(state)
+    state["updated_at"] = _now_text()
+    save_checkpoint(path, state)
+    return state, float(state["total_s"])
+
+
+def begin_segment(
+    state: Dict[str, Any],
+    index: int,
+    start_t_s: float,
+    csv_path: str,
+    api_csv: str = "",
+) -> Dict[str, Any]:
+    """追加一段：``start_t_s`` 是全局累计起点，段内指标仍按段内相对时间算。"""
+    now = _now_text()
+    seg: Dict[str, Any] = {
+        "index": int(index),
+        "started_at": now,
+        "ended_at": None,
+        "start_t_s": round(float(start_t_s), 1),
+        "elapsed_s": 0.0,
+        "end_reason": "running",
+        "samples": 0,
+        "last_t_s": round(float(start_t_s), 1),
+        "csv": csv_path,
+        "api_csv": api_csv or "",
+        "metrics": {},
+    }
+    state.setdefault("segments", []).append(seg)
+    state["updated_at"] = now
+    state["total_s"] = checkpoint_total_s(state)
+    return seg
+
+
+def update_segment_from_row(state: Dict[str, Any], row: Dict[str, Any]) -> None:
+    seg = state["segments"][-1]
+    seg["samples"] = int(seg.get("samples") or 0) + 1
+    try:
+        seg["last_t_s"] = round(float(row.get("t_s")), 1)
+        seg["elapsed_s"] = round(max(0.0, float(seg["last_t_s"]) - float(seg.get("start_t_s") or 0.0)), 1)
+    except (TypeError, ValueError):
+        pass
+    seg["metrics"] = {
+        key: row.get(key) for key in STATE_METRIC_KEYS if key in row
+    }
+    state["updated_at"] = _now_text()
+    state["total_s"] = checkpoint_total_s(state)
+    state["last_sample"] = dict(row)
+
+
+def finish_segment(state: Dict[str, Any], reason: str, ended_at: Optional[str] = None) -> None:
+    seg = state["segments"][-1]
+    seg["end_reason"] = str(reason)
+    seg["ended_at"] = ended_at or _now_text()
+    seg["elapsed_s"] = round(_segment_elapsed(seg), 1)
+    state["updated_at"] = _now_text()
+    state["total_s"] = checkpoint_total_s(state)
 
 
 # ---------------------------------------------------------------- 统计分析
@@ -448,6 +693,223 @@ def _overall_verdict(result: Dict[str, Any]) -> str:
     if not bad:
         return "全部指标平稳"
     return "需要解释：" + " / ".join(bad)
+
+
+def _read_api_rows(path: str) -> List[Dict[str, Any]]:
+    rows = _read_csv_rows(path)
+    for row in rows:
+        for key, cast in (("code", int), ("ms", float), ("ok", int)):
+            try:
+                row[key] = cast(float(row[key]))
+            except (KeyError, TypeError, ValueError):
+                row[key] = None
+    return rows
+
+
+def _segment_verdict(entries: List[Dict[str, Any]], target_met: bool,
+                     total_h: float, target_h: float) -> str:
+    if not target_met:
+        return f"分段累计未达标（{total_h:.2f}/{target_h:.2f} h），可再次启动同一命令续跑"
+    def is_short(entry):
+        text = str(entry["summary"].get("verdict", ""))
+        return text.startswith("短跑") or "采样不足" in text or "数据不足" in text
+
+    bad = [f"段{e['index']}" for e in entries
+           if not is_short(e) and str(e["summary"].get("verdict", "")).startswith("需要解释")]
+    short = [f"段{e['index']}" for e in entries if is_short(e)]
+    if bad:
+        return "分段累计达标，但需要解释：" + " / ".join(bad)
+    if len(short) == len(entries):
+        return "分段累计达标，但各段均未达判定窗口，不能判稳定"
+    if short:
+        return "分段累计达标，但部分段未达判定窗口：" + " / ".join(short)
+    return "分段累计达标：各段指标平稳"
+
+
+def summarize_segmented(
+    rows: List[Dict[str, Any]],
+    meta: Optional[Dict[str, Any]],
+    state: Optional[Dict[str, Any]],
+    segment_warmup_s: float = DEFAULT_SEGMENT_WARMUP_S,
+) -> Dict[str, Any]:
+    """按段各自判定；总时长只相加，不把段间 RSS / 句柄 / 渲染基线拼在一起。"""
+    meta = dict(meta or {})
+    by_index: Dict[int, List[Dict[str, Any]]] = {}
+    for row in rows:
+        try:
+            index = int(float(row.get("segment") or 1))
+        except (TypeError, ValueError):
+            index = 1
+        by_index.setdefault(index, []).append(row)
+
+    raw_segments = list((state or {}).get("segments") or [])
+    if not raw_segments:
+        # 没有状态文件时按 CSV 的 segment 列/时间顺序兜底；只用于复算旧数据。
+        for index in sorted(by_index):
+            seg_rows = by_index[index]
+            times = [float(r.get("t_s") or 0.0) for r in seg_rows]
+            raw_segments.append({
+                "index": index,
+                "started_at": "（未记录）",
+                "ended_at": "（未记录）",
+                "start_t_s": min(times) if times else 0.0,
+                "elapsed_s": (max(times) - min(times)) if times else 0.0,
+                "end_reason": "unknown",
+                "csv": meta.get("csv", ""),
+                "api_csv": "",
+            })
+
+    entries: List[Dict[str, Any]] = []
+    for seg in raw_segments:
+        index = int(seg.get("index") or 0)
+        seg_rows = by_index.get(index, [])
+        start_t = float(seg.get("start_t_s") or 0.0)
+        relative = []
+        for row in seg_rows:
+            item = dict(row)
+            try:
+                item["t_s"] = round(float(item.get("t_s") or 0.0) - start_t, 1)
+            except (TypeError, ValueError):
+                item["t_s"] = 0.0
+            relative.append(item)
+        seg_meta = dict(meta)
+        seg_meta["warmup_s"] = max(0.0, float(segment_warmup_s))
+        seg_meta["started_at"] = seg.get("started_at") or meta.get("started_at")
+        seg_meta["csv"] = seg.get("csv") or meta.get("csv")
+        seg_summary = summarize(relative, seg_meta)
+
+        api_path = str(seg.get("api_csv") or "")
+        if api_path:
+            if not os.path.isabs(api_path):
+                api_path = os.path.join(_HERE, "..", api_path)
+            if os.path.exists(api_path):
+                seg_summary["api"] = summarize_api(_read_api_rows(api_path))
+                seg_summary["verdict"] = _overall_verdict(seg_summary)
+
+        entries.append({
+            "index": index,
+            "started_at": seg.get("started_at") or "—",
+            "ended_at": seg.get("ended_at") or "—",
+            "start_t_s": round(start_t, 1),
+            "wall_s": round(_segment_elapsed(seg), 1),
+            "end_reason": str(seg.get("end_reason") or "unknown"),
+            "samples": len(seg_rows),
+            "csv": seg.get("csv") or meta.get("csv", ""),
+            "summary": seg_summary,
+        })
+
+    total_s = round(sum(e["wall_s"] for e in entries), 1)
+    target_s = float((state or {}).get("target_s") or meta.get("target_s") or total_s)
+    total_h = total_s / 3600.0
+    target_h = target_s / 3600.0
+    # 目标只允许 1 s 的定时器抖动，不拿一个采样周期当“差不多达标”
+    target_met = total_s >= (target_s - 1.0)
+    result: Dict[str, Any] = {
+        "segmented": True,
+        "target_s": round(target_s, 1),
+        "target_met": target_met,
+        "total_s": total_s,
+        "duration_h": round(total_h, 2),
+        "samples": sum(e["samples"] for e in entries),
+        "segments": entries,
+        "verdict": _segment_verdict(entries, target_met, total_h, target_h),
+    }
+    return result
+
+
+def format_segmented_summary_md(meta: Dict[str, Any], summary: Dict[str, Any]) -> str:
+    """分段累计报告：明确写“不是连续 2h”，每段各自判定，不拼接基线。"""
+    def fmt(value: Any, unit: str = "", digits: int = 1) -> str:
+        if value is None:
+            return "—"
+        if isinstance(value, float):
+            return f"{value:.{digits}f}{unit}"
+        return f"{value}{unit}"
+
+    reason_text = {
+        "target": "达到目标",
+        "interrupted": "中断/关机（未收到 end）",
+        "ended_early": "提前退出",
+        "unknown": "未记录",
+    }
+    total_h = summary["duration_h"]
+    target_h = summary["target_s"] / 3600.0
+    warmup = meta.get("segment_warmup_s")
+    if warmup is None:
+        warmup = DEFAULT_SEGMENT_WARMUP_S
+    lines = [
+        f"# 长稳压测报告 · 分段累计（{meta.get('mode', 'soak')}）",
+        "",
+        f"- 目标：{target_h:.2f} h",
+        f"- 累计：**{total_h:.2f} h**（{len(summary['segments'])} 段，"
+        f"{'已达标' if summary['target_met'] else '未达标'}）",
+        "- **口径：分段累计，不是连续 2 h。** 总时长 = 各段墙钟之和；"
+        "内存斜率 / 句柄 / 线程 / 渲染比只在各段内计算，段间不拼基线。",
+        f"- 段间冷启动：每段前 {float(warmup):g} s "
+        "不计入该段判定窗口；原始数据仍在 CSV。",
+        f"- 状态文件：`{meta.get('checkpoint', '—')}`",
+        "",
+        "## 结论",
+        "",
+        f"**{summary['verdict']}**",
+        "",
+        "## 分段总表",
+        "",
+        "| 段 | 起止 | 墙钟 | 判定窗口 | 采样 | 结束原因 | 判定 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for seg in summary["segments"]:
+        seg_sum = seg["summary"]
+        lines.append(
+            f"| {seg['index']} | {seg['started_at']} → {seg['ended_at']} | "
+            f"{seg['wall_s'] / 3600.0:.2f} h | {seg_sum['duration_h']:.2f} h | "
+            f"{seg['samples']} | {reason_text.get(seg['end_reason'], seg['end_reason'])} | "
+            f"{seg_sum['verdict']} |"
+        )
+    lines += ["", "## 各段指标（不跨段合并）", ""]
+    for seg in summary["segments"]:
+        s = seg["summary"]
+        rss = s["rss"]
+        handles = s["handles"]
+        threads = s["threads"]
+        render = s["render_ms"]
+        lines += [
+            f"### 段 {seg['index']}（墙钟 {seg['wall_s'] / 3600.0:.2f} h，"
+            f"判定窗口 {s['duration_h']:.2f} h）",
+            "",
+            f"- 内存：{fmt(rss['start_mb'])} → {fmt(rss['end_mb'])} MB"
+            f"（峰值 {fmt(rss['peak_mb'])}，斜率 {fmt(rss['slope_mb_per_hour'])} MB/h）"
+            f"；{rss['verdict']}",
+            f"- 句柄：{fmt(handles['start'])} → {fmt(handles['end'])}"
+            f"（漂移 {fmt(handles['drift'])}）；{handles['verdict']}",
+            f"- 线程：{fmt(threads['start'])} → {fmt(threads['end'])}"
+            f"（漂移 {fmt(threads['drift'])}）；{threads['verdict']}",
+            f"- 渲染：前半 {fmt(render.get('first_half_avg'), ' ms', 2)} / "
+            f"后半 {fmt(render.get('last_half_avg'), ' ms', 2)}；{render['verdict']}",
+        ]
+        api = s.get("api")
+        if api:
+            ident = api["ident"]
+            lines.append(
+                f"- API：读 P95 {fmt(api['read_p95_ms'], ' ms')} / 写 P95 "
+                f"{fmt(api['write_p95_ms'], ' ms')} / 辨识 {ident['runs']} 次"
+                f"（成功 {ident['ok']}）；{api['verdict']}"
+            )
+        lines.append("")
+
+    lines += [
+        "## 口径与限制",
+        "",
+        "- **总时长只用于“是否达标”**：2 h 由 1.54 h + 0.46 h 拼成时，"
+        "不能据此声称“连续运行 2 h 通过”。",
+        "- **分段指标各自判定**：每段从自己的首采样重新对齐内存基线；"
+        "跨段做 RSS 斜率 / 句柄漂移会把冷启动和不同基线算成假漂移。",
+        "- 段间冷启动（Qt 线程池、字体缓存、socket 池）走每段独立的预热窗口，"
+        "不进入该段判定；完整原始数据仍在 CSV。",
+        "- 要回答“连续第 2 小时是否退化”，仍必须跑一次不中断的连续 2 h；"
+        "分段累计只能回答“每段各自是否平稳、总墙钟是否攒够”。",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def format_summary_md(meta: Dict[str, Any], summary: Dict[str, Any]) -> str:
@@ -870,6 +1332,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sample-every", type=float, default=10.0, help="采样间隔（秒）")
     parser.add_argument("--warmup-s", type=float, default=60.0,
                         help="判定窗口跳过前 N 秒（Qt 线程池 / 缓存建立期，算进去必然误报）")
+    parser.add_argument("--segment-warmup-s", type=float, default=DEFAULT_SEGMENT_WARMUP_S,
+                        help="断点续跑时每段自己的冷启动预热秒数（段内跳过，跨段不混）")
     parser.add_argument("--param-every", type=float, default=60.0, help="参数下发间隔（秒），0=不调参")
     parser.add_argument("--step-every", type=float, default=900.0, help="阶跃间隔（秒），0=不跑阶跃")
     parser.add_argument("--reconnect-every", type=float, default=3600.0, help="断线重连间隔（秒），0=不断")
@@ -930,7 +1394,29 @@ class SoakRun:
         self.duration_s = duration_s
         self.mode = mode
         self.csv_path, self.summary_path, self.errors_path = _default_paths(args, mode)
-        self.recorder = Recorder(self.csv_path)
+        self.state_path = checkpoint_path_for(self.csv_path)
+        state, completed_s = prepare_resume(self.state_path, mode, duration_s)
+        if state is not None and completed_s >= float(state.get("target_s") or 0.0):
+            # 已达标且报告在：不重复追加（否则每次启动都往同一 CSV 塞 1 个采样）
+            if os.path.exists(self.summary_path):
+                raise SystemExit(
+                    f"断点状态已达标（{completed_s / 3600.0:.2f} h），不重复追加："
+                    f"{self.state_path}；换 --out 可开新的一轮"
+                )
+        self.resumed = state is not None
+        self.offset_s = completed_s
+        self.target_s = float((state or {}).get("target_s") or duration_s)
+        self.target_s = max(self.target_s, float(duration_s))
+        self.run_duration_s = max(0.1, self.target_s - self.offset_s)
+        self.checkpoint = state or new_checkpoint(mode, self.target_s)
+        self.checkpoint["target_s"] = round(self.target_s, 1)
+        self.segment_index = len(self.checkpoint.get("segments", [])) + 1
+        self.recorder = Recorder(self.csv_path, append=bool(state))
+        if state is not None:
+            reconcile_last_segment(self.checkpoint, self.recorder.rows)
+            save_checkpoint(self.state_path, self.checkpoint)
+            self.offset_s = checkpoint_total_s(self.checkpoint)
+            self.run_duration_s = max(0.1, self.target_s - self.offset_s)
         self.started = time.monotonic()
         self.errors = 0
         self.kept_awake = False
@@ -950,6 +1436,11 @@ class SoakRun:
         self._api_events_path = ""
         self._api_base = ""
         self._api_port = 0
+        rel_csv = os.path.relpath(os.path.abspath(self.csv_path), os.path.join(_HERE, ".."))
+        self.current_segment = begin_segment(
+            self.checkpoint, self.segment_index, self.offset_s, rel_csv
+        )
+        save_checkpoint(self.state_path, self.checkpoint)
 
     # ---- 基础设施 ----
 
@@ -979,9 +1470,10 @@ class SoakRun:
             handles = self.proc.num_handles()
         except (AttributeError, NotImplementedError, TypeError):
             handles = None
-        elapsed = time.monotonic() - self.started
+        elapsed = self.offset_s + (time.monotonic() - self.started)
         row: Dict[str, Any] = {
             "t_s": round(elapsed, 1),
+            "segment": self.segment_index,
             "rss_mb": round(rss_mb, 2),
             "handles": handles,
             "threads": self.proc.num_threads(),
@@ -1027,7 +1519,19 @@ class SoakRun:
         else:
             row["render_ms"] = self._measure_render()
         self.recorder.write(row)
+        try:
+            update_segment_from_row(self.checkpoint, row)
+            save_checkpoint(self.state_path, self.checkpoint)
+        except Exception as exc:  # noqa: BLE001 - 状态写失败不能中断采样
+            self._note_error("checkpoint.write", exc)
         return row
+
+    def _finish_segment(self, reason: str) -> None:
+        try:
+            finish_segment(self.checkpoint, reason)
+            save_checkpoint(self.state_path, self.checkpoint)
+        except Exception as exc:  # noqa: BLE001
+            self._note_error("checkpoint.finish", exc)
 
     def _measure_render(self) -> Optional[float]:
         """显式重绘一次并计时（与 pressure_test 同口径，10 s 一次不扰动节拍）。"""
@@ -1059,7 +1563,9 @@ class SoakRun:
         """把首末快照按分配点对比，Top 20 写盘；分配器噪声会散，真泄漏会指到行。"""
         if not self._tm_snapshots:
             return
-        self._tm_diff_path = os.path.splitext(self.csv_path)[0] + ".tracemalloc.txt"
+        self._tm_diff_path = os.path.splitext(self.csv_path)[0] + (
+            f"-seg{self.segment_index:02d}" if self.segment_index > 1 else ""
+        ) + ".tracemalloc.txt"
         path = self._tm_diff_path
         lines = [
             "# tracemalloc 分代对比",
@@ -1183,9 +1689,14 @@ class SoakRun:
         self._api_port = port
         self._api_base = f"http://127.0.0.1:{port}"
         stem = os.path.splitext(os.path.abspath(self.csv_path))[0]
+        if self.segment_index > 1:
+            stem += f"-seg{self.segment_index:02d}"
         self._api_events_path = stem + ".api.csv"
         drift = stem + ".drift.jsonl"
         report_dir = stem + "-model_drift"
+        rel_api = os.path.relpath(os.path.abspath(self._api_events_path), os.path.join(_HERE, ".."))
+        self.current_segment["api_csv"] = rel_api
+        save_checkpoint(self.state_path, self.checkpoint)
         self._api_poller = ApiPoller(
             self._api_base,
             str(self.args.api_token),
@@ -1197,7 +1708,7 @@ class SoakRun:
             drift_path=drift,
             report_dir=report_dir,
             started_at=self.started,
-            deadline_s=self.duration_s,
+            deadline_s=self.run_duration_s,
         )
         self._api_poller.start()
 
@@ -1315,7 +1826,7 @@ class SoakRun:
                         ValueError(f"分代快照时刻不是数字：{token!r}"),
                     )
                     continue
-                if not (0.0 < at_s <= self.duration_s):
+                if not (0.0 < at_s <= self.run_duration_s):
                     continue
                 QTimer.singleShot(
                     int(at_s * 1000),
@@ -1343,17 +1854,31 @@ class SoakRun:
                 timer.start()
                 self._timers.append(timer)
 
-        QTimer.singleShot(int(self.duration_s * 1000), self.app.quit)
+        QTimer.singleShot(int(self.run_duration_s * 1000), self.app.quit)
         self.app.exec()
 
         self.sample("end")
+        total_s = checkpoint_total_s(self.checkpoint)
+        self._finish_segment("target" if total_s >= self.target_s - 1.0 else "ended_early")
         self._shutdown()
         self.recorder.close()
 
         meta: Dict[str, Any] = {
             "mode": self.mode,
-            "started_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - self.duration_s)),
-            "duration_s": round(self.duration_s, 1),
+            "started_at": time.strftime(
+                "%Y-%m-%d %H:%M:%S",
+                time.localtime(time.time() - self.run_duration_s),
+            ),
+            "duration_s": round(self.target_s, 1),
+            "wall_s": round(self.run_duration_s, 1),
+            "segment": self.segment_index,
+            "segments": len(self.checkpoint.get("segments", [])),
+            "segmented": len(self.checkpoint.get("segments", [])) > 1,
+            "target_s": round(self.target_s, 1),
+            "checkpoint": os.path.relpath(
+                os.path.abspath(self.state_path), os.path.join(_HERE, "..")
+            ),
+            "segment_warmup_s": self.args.segment_warmup_s,
             "sample_every": self.args.sample_every,
             "warmup_s": self.args.warmup_s,
             "csv": os.path.relpath(os.path.abspath(self.csv_path), os.path.join(_HERE, "..")),
@@ -1397,12 +1922,20 @@ class SoakRun:
                 else {"enabled": False}
             ),
         }
-        summary = summarize(self.recorder.rows, meta)
-        if self.args.api:
-            summary["api"] = summarize_api(self._api_rows)
-            summary["verdict"] = _overall_verdict(summary)
+        segmented = len(self.checkpoint.get("segments", [])) > 1
+        if segmented:
+            summary = summarize_segmented(
+                self.recorder.rows, meta, self.checkpoint, self.args.segment_warmup_s
+            )
+            report_text = format_segmented_summary_md(meta, summary)
+        else:
+            summary = summarize(self.recorder.rows, meta)
+            if self.args.api:
+                summary["api"] = summarize_api(self._api_rows)
+                summary["verdict"] = _overall_verdict(summary)
+            report_text = format_summary_md(meta, summary)
         with open(self.summary_path, "w", encoding="utf-8") as fh:
-            fh.write(format_summary_md(meta, summary))
+            fh.write(report_text)
         self._write_tm_diff()
         if self._tm_diff_path:
             meta["tracemalloc_diff"] = os.path.relpath(
@@ -1415,30 +1948,47 @@ class SoakRun:
         allow_sleep()
         print()
         print("=== 结果 ===")
-        print(f"模式 {self.mode} | 墙钟 {self.duration_s / 3600:.2f} h，"
-              f"判定窗口 {summary['duration_h']:.2f} h | {summary['verdict']}")
-        rss = summary["rss"]
-        print(
-            f"内存 {rss['start_mb']:.1f} → {rss['end_mb']:.1f} MB（峰值 {rss['peak_mb']:.1f}，"
-            f"斜率 {rss['slope_mb_per_hour']:.2f} MB/h）| {rss['verdict']}"
-        )
-        print(
-            f"句柄 {summary['handles']['start']} → {summary['handles']['end']}"
-            f"（{summary['handles']['verdict']}）| 线程 {summary['threads']['start']} → "
-            f"{summary['threads']['end']}（{summary['threads']['verdict']}）"
-        )
-        print(f"渲染：{summary['render_ms']['verdict']}")
-        api = summary.get("api")
-        if api:
-            ident = api["ident"]
+        if segmented:
             print(
-                f"API：读 P95 {api['read_p95_ms']:.1f} ms、写 P95 {api['write_p95_ms']:.1f} ms"
-                f"（失败 status {api['kinds']['status']['fails']}+telemetry "
-                f"{api['kinds']['telemetry']['fails']} / 写 {api['kinds']['pid']['fails']}）"
-                if api["read_p95_ms"] is not None else "API：无有效调用"
+                f"模式 {self.mode} | 目标 {summary['target_s'] / 3600:.2f} h，"
+                f"累计 {summary['duration_h']:.2f} h（{len(summary['segments'])} 段）"
+                f" | {summary['verdict']}"
             )
-            print(f"辨识：{ident['runs']} 次，成功 {ident['ok']} 次（{api['verdict']}）")
+            for seg in summary["segments"]:
+                s = seg["summary"]
+                print(
+                    f"段 {seg['index']}：墙钟 {seg['wall_s'] / 3600:.2f} h / 判定 "
+                    f"{s['duration_h']:.2f} h，RSS {s['rss']['start_mb']:.1f} → "
+                    f"{s['rss']['end_mb']:.1f} MB（{s['rss']['slope_mb_per_hour']:.2f} MB/h）"
+                    f" | 句柄 {s['handles']['verdict']} | 线程 {s['threads']['verdict']}"
+                    f" | {s['verdict']}"
+                )
+        else:
+            print(f"模式 {self.mode} | 墙钟 {self.run_duration_s / 3600:.2f} h，"
+                  f"判定窗口 {summary['duration_h']:.2f} h | {summary['verdict']}")
+            rss = summary["rss"]
+            print(
+                f"内存 {rss['start_mb']:.1f} → {rss['end_mb']:.1f} MB（峰值 {rss['peak_mb']:.1f}，"
+                f"斜率 {rss['slope_mb_per_hour']:.2f} MB/h）| {rss['verdict']}"
+            )
+            print(
+                f"句柄 {summary['handles']['start']} → {summary['handles']['end']}"
+                f"（{summary['handles']['verdict']}）| 线程 {summary['threads']['start']} → "
+                f"{summary['threads']['end']}（{summary['threads']['verdict']}）"
+            )
+            print(f"渲染：{summary['render_ms']['verdict']}")
+            api = summary.get("api")
+            if api:
+                ident = api["ident"]
+                print(
+                    f"API：读 P95 {api['read_p95_ms']:.1f} ms、写 P95 {api['write_p95_ms']:.1f} ms"
+                    f"（失败 status {api['kinds']['status']['fails']}+telemetry "
+                    f"{api['kinds']['telemetry']['fails']} / 写 {api['kinds']['pid']['fails']}）"
+                    if api["read_p95_ms"] is not None else "API：无有效调用"
+                )
+                print(f"辨识：{ident['runs']} 次，成功 {ident['ok']} 次（{api['verdict']}）")
         print(f"CSV {self.csv_path}")
+        print(f"状态 {self.state_path}")
         print(f"报告 {self.summary_path}")
         return summary
 
