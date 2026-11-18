@@ -20,6 +20,7 @@
 
     ..\\.venv\\Scripts\\python.exe scripts\\release.py
     ..\\.venv\\Scripts\\python.exe scripts\\release.py --reuse-artifact   # 只重生成报告
+    ..\\.venv\\Scripts\\python.exe scripts\\release.py --check-only       # 只跑收口三检
 
 刻意**不做**的事：不自动 git tag、不自动上传 / 发布。tag 与分发由人确认变更日志后
 再做——自动发出去的包比没有包更麻烦。
@@ -536,8 +537,23 @@ def main(argv=None) -> int:
     parser.add_argument("--clean-tree", action="store_true",
                         help="从 HEAD 的干净 worktree 构建（工作区里别人未提交的改动不进入产物）")
     parser.add_argument("--reuse-artifact", action="store_true", help="跳过打包，用 dist/ 现有产物重生成报告（排障用）")
+    parser.add_argument("--check-only", action="store_true",
+                        help="只跑每卡收口三检（工作区 / 产物新鲜度 / 测试缓存），不测试、不打包、不出报告")
+    parser.add_argument("--scope", choices=("code", "docs", "plan"), default="code",
+                        help="--check-only 的卡类型；docs/plan 豁免产物新鲜度")
+    parser.add_argument("--strict", action="store_true",
+                        help="--check-only 时软黄也按失败退出")
+    parser.add_argument("--pattern", default="SerialPID-Tuner*", help="--check-only 的产物文件名通配")
     parser.add_argument("--report-dir", default=str(RELEASES_DIR), help="报告归档目录（默认 docs/releases/）")
     args = parser.parse_args(argv)
+
+    if args.check_only:
+        import check_close
+
+        check_args = ["--repo-root", str(ROOT), "--scope", args.scope, "--pattern", args.pattern]
+        if args.strict:
+            check_args.append("--strict")
+        return check_close.main(check_args)
 
     started_at = datetime.datetime.now()
     started = time.time()

@@ -100,5 +100,8 @@ def _claimed(label: str) -> int:
 
 def test_stats_match_the_tables() -> None:
     assert _claimed("开放缺陷") == len(_rows("二、", "B-"))
-    assert _claimed("待真机确认") == len(_rows("三、", "P-"))
+    # 卡83/85 把第三节标题从“待真机确认”扩成“待真机 / 待环境确认”（P-04
+    # 已从真机依赖分离），统计行标签随之改名。这里取共同前缀，避免文档改
+    # 一个标题就整份清单回归变红。
+    assert _claimed("待真机") == len(_rows("三、", "P-"))
     assert _claimed("已修复") == len(_fixed_rows())

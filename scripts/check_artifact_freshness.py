@@ -10,7 +10,7 @@
 - 人工排查：``python scripts/check_artifact_freshness.py``。
 
 判据只认**实现文件**：``pc/main.py``、``pc/serialpid/**/*.py``、``mcu/Src/**/*.c``、
-``mcu/Inc/**/*.h``。测试、桩、文档、脚本改动都不触发重打包（改测试不需要重出包，
+``mcu/Inc/**/*.h``、``mcu/esp32/main/**/*.{c,h}``。测试、桩、文档、脚本改动都不触发重打包（改测试不需要重出包，
 把它们算进来只会天天误报）。
 
 退出码：0 通过或跳过；1 产物落后；2 要求产物但 dist/ 里没有。
@@ -28,14 +28,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 #: 参与新鲜度判断的实现文件（相对仓库根）。测试 / 桩 / 文档 / 构建脚本刻意不计入。
 SOURCE_GLOBS: Sequence[str] = (
     "pc/main.py",
-    "pc/serialpid/*.py",
-    "pc/serialpid/gui/*.py",
-    "pc/serialpid/sim/*.py",
-    "mcu/Src/*.c",
-    "mcu/Inc/*.h",
+    "pc/serialpid/**/*.py",
+    "mcu/Src/**/*.c",
+    "mcu/Inc/**/*.h",
+    "mcu/esp32/main/**/*.c",
+    "mcu/esp32/main/**/*.h",
 )
 
-#: 构建副产物目录，永远不计入源码新鲜度
+#: 构建副产物 / 测试 / 桩目录，永远不计入源码新鲜度
 _EXCLUDED_PARTS = ("__pycache__", "tests", "test", "stubs")
 
 
@@ -89,7 +89,8 @@ def _stamp(path: Path) -> str:
     return datetime.datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def check(dist_dir: Path, pattern: str = "SerialPID-Tuner*") -> Tuple[int, List[str]]:
+def check(dist_dir: Path, pattern: str = "SerialPID-Tuner*",
+          root: Path = REPO_ROOT) -> Tuple[int, List[str]]:
     """返回 (退出码, 输出行)。纯函数式，方便被发布脚本直接调用。"""
     lines: List[str] = []
     exe_files = artifacts(dist_dir, pattern)
@@ -97,8 +98,8 @@ def check(dist_dir: Path, pattern: str = "SerialPID-Tuner*") -> Tuple[int, List[
         lines.append(f"[SKIP] {dist_dir} 里没有产物（未打包，或 CI 只做源码构建）")
         return 0, lines
 
-    newest_source, newest_mtime = newest(source_files())
-    lines.append(f"最新实现源码：{newest_source.relative_to(REPO_ROOT)}（{_stamp(newest_source)}）")
+    newest_source, newest_mtime = newest(source_files(root))
+    lines.append(f"最新实现源码：{newest_source.relative_to(root)}（{_stamp(newest_source)}）")
 
     stale: List[Path] = []
     for exe in exe_files:
@@ -113,12 +114,12 @@ def check(dist_dir: Path, pattern: str = "SerialPID-Tuner*") -> Tuple[int, List[
     if stale:
         newer = [
             path
-            for path in source_files()
+            for path in source_files(root)
             if path.stat().st_mtime > max(exe.stat().st_mtime for exe in stale)
         ]
         lines.append(f"以下 {len(newer)} 个文件在产物之后被改过（最多列 10 个）：")
         for path in newer[:10]:
-            lines.append(f"  - {path.relative_to(REPO_ROOT)}（{_stamp(path)}）")
+            lines.append(f"  - {path.relative_to(root)}（{_stamp(path)}）")
         lines.append("处理：重新执行 scripts/build.bat（或 scripts/release.py），不要改时间戳凑数")
         return 1, lines
 
