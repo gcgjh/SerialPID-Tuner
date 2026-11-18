@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="820" viewBox="0 0 880 820" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<rect width="880" height="820" fill="#ffffff"/>
+<text x="70" y="46" font-size="15" fill="#222">对象增益 K</text>
+<line x1="70" y1="64" x2="850" y2="64" stroke="#dddddd"/>
+<line x1="70" y1="194" x2="850" y2="194" stroke="#dddddd"/>
+<polyline points="70.0,170.6 167.5,104.4 265.0,174.9 362.5,64.0 460.0,105.2 557.5,105.1 655.0,193.9 752.5,194.0 850.0,149.0" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="170.6" r="3" fill="#2b6cb0"/>
+<circle cx="167.5" cy="104.4" r="3" fill="#2b6cb0"/>
+<circle cx="265.0" cy="174.9" r="3" fill="#2b6cb0"/>
+<circle cx="362.5" cy="64.0" r="3" fill="#2b6cb0"/>
+<circle cx="460.0" cy="105.2" r="3" fill="#2b6cb0"/>
+<circle cx="557.5" cy="105.1" r="3" fill="#2b6cb0"/>
+<circle cx="655.0" cy="193.9" r="3" fill="#2b6cb0"/>
+<circle cx="752.5" cy="194.0" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="149.0" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="141.0" font-size="12" fill="#2b6cb0" text-anchor="end">0.7941</text>
+<text x="62" y="70" font-size="11" fill="#666" text-anchor="end">1.045</text>
+<text x="62" y="194" font-size="11" fill="#666" text-anchor="end">0.6613</text>
+<text x="70" y="236" font-size="15" fill="#222">时间常数 τ1</text>
+<line x1="70" y1="254" x2="850" y2="254" stroke="#dddddd"/>
+<line x1="70" y1="384" x2="850" y2="384" stroke="#dddddd"/>
+<polyline points="70.0,384.0 167.5,343.7 265.0,335.3 362.5,367.8 460.0,343.6 557.5,343.6 655.0,308.2 752.5,308.3 850.0,254.0" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="384.0" r="3" fill="#2b6cb0"/>
+<circle cx="167.5" cy="343.7" r="3" fill="#2b6cb0"/>
+<circle cx="265.0" cy="335.3" r="3" fill="#2b6cb0"/>
+<circle cx="362.5" cy="367.8" r="3" fill="#2b6cb0"/>
+<circle cx="460.0" cy="343.6" r="3" fill="#2b6cb0"/>
+<circle cx="557.5" cy="343.6" r="3" fill="#2b6cb0"/>
+<circle cx="655.0" cy="308.2" r="3" fill="#2b6cb0"/>
+<circle cx="752.5" cy="308.3" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="254.0" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="246.0" font-size="12" fill="#2b6cb0" text-anchor="end">2.299s</text>
+<text x="62" y="260" font-size="11" fill="#666" text-anchor="end">2.299</text>
+<text x="62" y="384" font-size="11" fill="#666" text-anchor="end">1.052</text>
+<text x="70" y="426" font-size="15" fill="#222">时间常数 τ2（仅 SOPDT）</text>
+<line x1="70" y1="444" x2="850" y2="444" stroke="#dddddd"/>
+<line x1="70" y1="574" x2="850" y2="574" stroke="#dddddd"/>
+<polyline points="70.0,469.8 167.5,491.5 265.0,476.4 362.5,444.0 460.0,491.4 557.5,491.4 655.0,573.9 752.5,574.0 850.0,553.1" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="469.8" r="3" fill="#2b6cb0"/>
+<circle cx="167.5" cy="491.5" r="3" fill="#2b6cb0"/>
+<circle cx="265.0" cy="476.4" r="3" fill="#2b6cb0"/>
+<circle cx="362.5" cy="444.0" r="3" fill="#2b6cb0"/>
+<circle cx="460.0" cy="491.4" r="3" fill="#2b6cb0"/>
+<circle cx="557.5" cy="491.4" r="3" fill="#2b6cb0"/>
+<circle cx="655.0" cy="573.9" r="3" fill="#2b6cb0"/>
+<circle cx="752.5" cy="574.0" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="553.1" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="545.1" font-size="12" fill="#2b6cb0" text-anchor="end">2.299s</text>
+<text x="62" y="450" font-size="11" fill="#666" text-anchor="end">5.023</text>
+<text x="62" y="574" font-size="11" fill="#666" text-anchor="end">1.778</text>
+<text x="70" y="616" font-size="15" fill="#222">纯延迟 L</text>
+<line x1="70" y1="634" x2="850" y2="634" stroke="#dddddd"/>
+<line x1="70" y1="764" x2="850" y2="764" stroke="#dddddd"/>
+<polyline points="70.0,634.0 167.5,763.9 265.0,634.0 362.5,763.9 460.0,763.9 557.5,764.0 655.0,752.7 752.5,753.0 850.0,763.9" fill="none" stroke="#2b6cb0" stroke-width="2"/>
+<circle cx="70.0" cy="634.0" r="3" fill="#2b6cb0"/>
+<circle cx="167.5" cy="763.9" r="3" fill="#2b6cb0"/>
+<circle cx="265.0" cy="634.0" r="3" fill="#2b6cb0"/>
+<circle cx="362.5" cy="763.9" r="3" fill="#2b6cb0"/>
+<circle cx="460.0" cy="763.9" r="3" fill="#2b6cb0"/>
+<circle cx="557.5" cy="764.0" r="3" fill="#2b6cb0"/>
+<circle cx="655.0" cy="752.7" r="3" fill="#2b6cb0"/>
+<circle cx="752.5" cy="753.0" r="3" fill="#2b6cb0"/>
+<circle cx="850.0" cy="763.9" r="3" fill="#2b6cb0"/>
+<text x="850.0" y="755.9" font-size="12" fill="#2b6cb0" text-anchor="end">0.051s</text>
+<text x="62" y="640" font-size="11" fill="#666" text-anchor="end">1.824</text>
+<text x="62" y="764" font-size="11" fill="#666" text-anchor="end">0.05</text>
+</svg>

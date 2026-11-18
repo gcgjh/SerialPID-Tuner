@@ -90,12 +90,12 @@ B-21 与 B-20 **不同根因**（卡65 判定）；B-21 已由卡71 定性并修
 
 ## 二·A、观察中 / 第三方兼容（不计开放缺陷）
 
-以下两条中 B-13 继续观察（有数据、有复现路径，但样本不足以定性，不计开放缺陷）；B-23 已于 2026-11-17 由卡78 消除（第三方库兼容规避，不计产品缺陷，见本表末行）。
+以下两条中 B-13 已由卡84 落地判据（**有判据、待真机**，不计开放缺陷）；B-23 已于 2026-11-17 由卡78 消除（第三方库兼容规避，不计产品缺陷，见本表末行）。
 B-21 原为卡58 收口时补登的第三条（多文件组合跑的原生 abort）；卡65 判定其与 B-20 **不同根因**，卡71 抓到 WER 原生栈并定性为 Qt DeferredDelete 未 flush，已修复并移入第一节。B-22 已由卡61 修复（提交 `8609314`），同样移入第一节。
 
 | 编号 | 级别 | 现象 / 证据 | 影响 | 下一步 |
 | --- | --- | --- | --- | --- |
-| B-13 | 低 | **观察中**：慢扰动补偿期间 OUT 持续爬升与 \|err\| 收窄的联动，是积分行为的实证，不是已知缺陷。证据（同一轮 Ki=0.15 运行，`docs/telemetry/2026-11-07/Ki015_19.6min_20000frames.csv`，20000 帧四等分）：\|err\| 均值 0.145 → 0.153 → 0.060 → 0.052，err 均值 +0.074 → −0.031 → +0.054 → +0.052（符号来回翻），OUT 段首 8.43 → 12.07 → 11.72 → 13.90 → 15.74（累计 +7.31）。后半段 PV 在 SP 两侧小幅穿越，OUT 仍整体向上，说明积分项在补一个随时间增大的慢扰动（热损失 / 环境降温），而不是单靠比例项压误差；补偿到位后误差带收窄约一半，末 1200 帧 \|err\| 均值 0.0241、最大 0.053 | 目前是“好现象”：说明积分限幅（`INTEGRAL_LIMIT=50.0`）没有提前卡死，也没有积分饱和造成的长时间单向超调。风险在于这是单次 1/1600 工况；若换对象后 OUT 长期顶到 100（执行器饱和），同一套 Ki 会退化成“积分饱和 + 误差带变宽”，而现有清单没有这条判据 | 继续观察：下一轮换对象 / 加大扰动时复算四段 \|err\| 与 OUT 斜率；若出现 OUT 触顶且 \|err\| 不降，升级为“积分饱和”缺陷并补 `docs/CASE_STUDY.md` 的反例。判据先记在这里，不改代码 |
+| B-13 | 低 | **有判据、待真机（2026-11-17，卡84）**：原"观察中"已收口为一条可执行判据，不再靠"OUT 触顶 + 误差不降"的口头描述。判据实现在 `tools/b13_analyze.py`（四等分四段，算 `mean\|err\|`、OUT 段首/段末/最小二乘斜率、上/下沿占比、积分限幅占比；常量 `SATURATION_FRACTION=0.90`、`ERR_STALL_RATIO=0.90`、`INTEGRAL_PIN_FRACTION=0.90`、`INTEGRAL_LIMIT=50.0`），结论枚举 `actuator_saturation` / `integral_clamp` / `near_top_stall` / `clear` / `insufficient_data`。模拟器实证（`tools/b13_saturation_probe.py` 造场景，预设 gain=30 / tau1=3s / tau2=8s，20 Hz×6000 拍）：真机基线（`docs/telemetry/2026-11-07/Ki015_19.6min_20000frames.csv`）→ `clear`；SP=700 瞬态顶格第 1 段 6%–12%、两段内收敛 → `clear`（假阳性对照）；SP=2500/2900/3000 → `integral_clamp`（OUT 81.72/94.84/98.11 已退饱和、\|err\| 28.36/34.92/36.56 不再下降、积分 100% 钉在 +50，后两档正是原"OUT 触顶"判据的盲区）；SP=3100/5000 → `actuator_saturation`（OUT 全程 100、\|err\| 80/1980）。数值与复现见 `docs/soak/b13-criterion-20261117.md`，原始 CSV/JSON 在 `docs/soak/b13-saturation-20261117-*.{csv,json,md}`，回归 `pc/tests/test_b13_criterion.py`（6 例） | 判据自身已验证有分辨力、不误报、补上"OUT 未触顶但积分先卡死"的盲区。但**模拟器 PID 与固件不等价**：`pc/serialpid/sim/engine.py` 只有 `integral` 硬钳位 ±50、无抗饱和；固件 `mcu/Src/pid_calc.c` 有 `i_clamp` 冻结积分（292–300 行）、`i_sep_err` 积分分离（272–276 行）与 `pid_track()` 反算（186–210 行）。所以"积分饱和"在模拟器上被证明可被识别，**不能**据此断言真机会饱和；真机遥测又不带 `integral` 列，`integral_clamp` 在真机只能靠"OUT 平台 + \|err\| 平台"间接识别 | 待真机：拿到长时真机数据（OUT 出现平台且 \|err\| 不再下降），按同一 `b13_analyze.py` 复算；若真机复现，才升级为缺陷并补 `docs/CASE_STUDY.md` 反例。模拟器补 `i_clamp` 与固件对齐属另一张卡，不在本行范围 |
 | B-23 | 低 | **已消除（2026-11-17，卡78）**：跑 PC 测试时 stderr 反复出现 `Error calling Python override of QGraphicsWidget::sizeHint(): AttributeError: 'LabelItem' object has no attribute '_sizeHint'`（`pyqtgraph/graphicsItems/LabelItem.py:132`）。本机 pyqtgraph **0.14.0** 的 `LabelItem.sizeHint()` 读 `self._sizeHint`。上游 `__init__:27` 其实已先赋值，正常构造不会缺；历史告警出现在 pytest 汇总之后，最可能是 Qt 收尾阶段延迟析构、Python 属性已清掉仍回调 override；未做摘除 B-21 flush 的 A/B 对照，因此“已消除”指 stderr 已清零且加了兜底，不声称上游已修。上游 master 的 `LabelItem.py` 与 0.14.0 同结构，未发现更高补丁版或修复提交。证据：`docs/soak/card56-final1.log:15,22-26`（pytest 汇总后连续 4 次，测试仍 `845 passed`） | 非致命：只污染 stderr，测试与 GUI 均继续；风险是标签在早期布局里按 0 尺寸计算，极少数情况下文字被裁 | 不升 pyqtgraph（0.14.0 已是当前最高，master 未修；升级会牵动全部图形 API）。在 `plot_panel` 导入时给 0.14.x `LabelItem.sizeHint` 装缺属性兜底：`_sizeHint` 缺失返回 0 尺寸，存在时完全沿用上游。引证：提交 `1e8ba2f`；`pc/serialpid/gui/pyqtgraph_compat.py`、`pc/serialpid/gui/plot_panel.py` 导入处、`pc/tests/test_pyqtgraph_compat.py`；干净 worktree 全量 **974 passed / 6 skipped / 52 subtests**（`docs/soak/b23-full-clean2.log`，无 `LabelItem` / `_sizeHint` / `Error calling Python override`）；离屏 `MainWindow` 启动 exit 0（`docs/soak/b23-app-smoke-clean.log`）。属第三方库兼容规避，不计产品缺陷，不改业务逻辑 |
 
 ## 二·B、HTTP API 安全验收（卡53，2026-11-08）
@@ -157,7 +157,7 @@ F-01–F-10 共 10、B-01、B-03、B-04、B-05、B-07、B-08、B-11、B-12、B-2
 全部带提交号与覆盖用例 / 证据，可复查。其中 **B-12、B-22 是"测试判据修正，产品无缺陷"**（卡48 判据改实例级 + 有界轮询；卡61 回滚用例改有界轮询 + 异步哨兵），**B-21 是"测试基础设施修正，产品无缺陷"**（卡71 Qt DeferredDelete 收口），**B-24 是"长跑工具收尾竞态，产品无缺陷"**（卡73 `ApiPoller.past_deadline`），列在已修复里只为编号留痕，不计产品缺陷。
 card44 复核后开放项曾为 9 条；此后 card50 收敛 B-10、card55 关闭 B-08、card54 关案 B-09、
 card57 关闭 B-11、card56 关闭 B-20，card69 关闭 B-01 / B-05，card77 关闭 B-07，逐项减少到当前 **2 条**（B-02、B-06）。
-另有 **B-13 一条观察中**（见「二·A」，不计入本表）；**B-23 已由卡78 消除**（第三方兼容规避，不计产品缺陷）。
+另有 **B-13 一条（有判据、待真机，2026-11-17 卡84）**（见「二·A」，不计入本表）；**B-23 已由卡78 消除**（第三方兼容规避，不计产品缺陷）。
 card53 的安全验收把 B-15–B-18 四条例为**已修复**（崩溃类 1 + 可用类 1 + 语义类 2），
 B-19 是"加固类记录"（只写死语义、未改行为），两者都不改变开放 B 类的数量。
 

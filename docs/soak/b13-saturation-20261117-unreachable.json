@@ -1,0 +1,11 @@
+{
+  "scenario": "unreachable",
+  "preset": "执行器饱和",
+  "sp": 5000.0,
+  "ticks": 6000,
+  "period_s": 0.05,
+  "kp": 2.0,
+  "ki": 0.5,
+  "kd": 0.1,
+  "csv": "docs\\soak\\b13-saturation-20261117-unreachable.csv"
+}

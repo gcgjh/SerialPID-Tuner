@@ -32,6 +32,9 @@ docs/soak/*.log
 docs/soak/*.err
 docs/soak/*.out
 docs/soak/**/*.json
+# B-13 判据实证（卡84）：饱和场景的原始曲线与结论 JSON 是判据的可查证据，随 md 一起入库
+!docs/soak/b13-*.csv
+!docs/soak/b13-*.json
 docs/soak/card55-bringup-report.md/
 docs/soak/card*-bringup-report*/
 mcu/test/*.log

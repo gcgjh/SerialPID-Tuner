@@ -1,0 +1,11 @@
+{
+  "scenario": "near_limit",
+  "preset": "执行器饱和",
+  "sp": 3000.0,
+  "ticks": 6000,
+  "period_s": 0.05,
+  "kp": 2.0,
+  "ki": 0.5,
+  "kd": 0.1,
+  "csv": "docs\\soak\\b13-saturation-20261117-near_limit.csv"
+}
