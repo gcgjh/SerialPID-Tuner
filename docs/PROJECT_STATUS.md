@@ -119,8 +119,9 @@ PASS，步骤 5/6/7 待补；**ESP32**：首联 1–5 步 + NVS 曾实测（PONG
 
 ## 下一步（按优先级）
 
-1. **卡101 收口（在途）**：v0.3.0 exe 重打 + `docs/releases/v0.3.0.md` + `check_close`；
-   版本三处已升 0.3.0（`c3554e4`），exe 仍是 v0.2.4 包，别把“已升版”写成“已重打”。
+1. **卡101 收口（已完成）**：v0.3.0 exe 已重打（`5dd710b3…2ba0d`，构建源 `68cc4a9`），
+   报告 `docs/releases/v0.3.0.md` 已入库；`check_close` 产物新鲜度 / lastfailed 绿，
+   工作区净度仅剩并行卡在途 6 项（非本卡路径）。旧 v0.2.4 包按惯例归档 `dist/archive/`。
 2. **卡102（Pico 步骤 7 阶跃 + 5/6 外设登记）**：拿到真机 SP 阶跃 CSV（卡66 一直缺的
    “真机开环模型”考卷）；没有这份数据，所有真机辨识结论都只能写“未确认”。30 分钟硬预算。
 3. **卡103（30 分钟长稳）**：30 分钟一次性跑完的日常档，替代 2 h 档；判定沿用既有阈值。
@@ -149,8 +150,8 @@ PASS，步骤 5/6/7 待补；**ESP32**：首联 1–5 步 + NVS 曾实测（PONG
 
 | 日期 | 卡 | 结论 |
 | --- | --- | --- |
-| 2026-11-29 | 卡101 | 0.3.0 升版收口：`c3554e4` 三处升 0.3.0 + CHANGELOG 新条目；`68cc4a9` B3 措辞对齐（后由卡105 更正为 C）；`release.py --clean-tree --allow-dirty` 从 `68cc4a9` 干净 worktree 重打 v0.3.0 exe（15:30:42，53.0 MB，SHA `5dd710b3…2ba0d`），干净 worktree 全量 **1092 passed / 10 skipped / 52 subtests / rc=0**（336.02 s），自检 8/0/0、冒烟 3 s；产物新鲜度已绿，工作区净度受并行卡在途改动（见下）。未推 tag、未 push |
-| 2026-11-29 | 卡105 | 全状态终同步 + 路线图定稿：主人拍板②自适应闭环为主线、①④暂缓、③不做、**B3=C 缓做**（此前并行卡104/101 记录的 A 与本次交互答复不一致，已以 C 为准并注明）；ROADMAP 去“草案”定稿、PROJECT_STATUS/INDEX/CHANGELOG/TASKS/ITERATION 对齐；版本 0.3.0 由卡101 已提交（`c3554e4`），v0.3.0 exe 未重打（待卡101）；一致性 10 passed、六文档相对链接 41 条 0 缺失；**干净 worktree @ `04d354b` 全量 1096 passed / 6 skipped / 52 subtests / rc=0（307.01 s）**，与卡97 基线持平、无回归 |
+| 2026-11-29 | 卡101 | 0.3.0 升版收口：`c3554e4` 三处升 0.3.0 + CHANGELOG 新条目；`68cc4a9` B3 措辞对齐（后由卡105 更正为 C）；`release.py --clean-tree --allow-dirty` 从 `68cc4a9` 干净 worktree 重打 v0.3.0 exe（15:30:42，53.0 MB，SHA `5dd710b3…2ba0d`），干净 worktree 全量 **1092 passed / 10 skipped / 52 subtests / rc=0**（336.02 s），自检 8/0/0、冒烟 3 s；旧 v0.2.4 包按惯例归档 `dist/archive/` 后 `check_close` 复跑：**产物新鲜度 PASS、lastfailed PASS**，工作区净度仅剩并行卡在途 6 项（非本卡路径，见下）。未推 tag、未 push |
+| 2026-11-29 | 卡105 | 全状态终同步 + 路线图定稿：主人拍板②自适应闭环为主线、①④暂缓、③不做、**B3=C 缓做**（此前并行卡104/101 记录的 A 与本次交互答复不一致，已以 C 为准并注明）；ROADMAP 去“草案”定稿、PROJECT_STATUS/INDEX/CHANGELOG/TASKS/ITERATION 对齐；版本 0.3.0 由卡101 提交（`c3554e4`）并重打 v0.3.0 exe（15:30，SHA `5dd710b3…`，`3be6f16`）；一致性 10 passed、六文档相对链接 41 条 0 缺失；**干净 worktree @ `04d354b` 全量 1096 passed / 6 skipped / 52 subtests / rc=0（307.01 s）**，与卡97 基线持平、无回归 |
 | 2026-11-18 | 卡90 | 状态页终同步：PC 1003 passed；版本维持 0.2.4；check_close 入库；exe 17:55 重打（含卡77）、2 h 未跑满、路线图待拍板均明确登记 |
 | 2026-11-18 | 卡86 | `c5a0ffc`：从 HEAD `0b65146` 干净 worktree 重打 exe，SHA `8b00…`；1003 passed、冒烟 3 s；B0 未提交未入包 |
 | 2026-11-18 | 卡86 终局 | `bca560f`：卡88 收口（`dbab4b6`）后从干净 HEAD 重打 exe **18:07:37**、55,558,746 B、SHA `7d382d1b…8f6b`；**1034 passed**、冒烟 3 s；`check_close` **PASS（硬红 0 / 软黄 0）** |
