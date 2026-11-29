@@ -6,6 +6,51 @@
 `README.md` 的当前版本行与 `scripts/version_info.txt` 都由它派生，
 `pc/tests/test_version_consistency.py` 负责在测试里守住这条。
 
+## [0.3.0] - 2026-11-29（主线第一版：辨识→建议→比较，只读不下发）
+
+本版是 0.3.0 主线的**第一版收口**，不是终点：B0/B1/B2 把「辨识 → 只读建议 →
+建议历史与漂移 → 历史比较」串成完整链路，但**全自动整定（B3）尚未决定**，
+因此本版不能写成「自适应控制已完成」。
+
+### 本版定位（边界先写）
+
+- **只读建议、绝不自动下发**：全链路没有任何写参数/写设备的路径，
+  `writes_device` / `auto_apply` 恒为 false；参数下发仍只有人工在界面确认后的旧通道。
+- 半自动口径：建议 + 人工确认。B3（全自动）**未拍板**，不出卡。
+- 升版只动版本号与文档，**不夹带功能修改**。
+
+### Added（主线建议链，B0/B1/B2）
+
+- **B0 只读建议（卡88/91）**：Z-N 面板「AI 建议」页签 → `auto_tune_suggest.py`
+  （整段辨识 → FOPDT/SOPDT → Z-N 三档 Kp/Ki/Kd + λ 灵敏度）→ `ApiBridge.suggest(refresh)`
+  → `GET /api/suggest`；独立验收三面与真实辨识字段归一化（`643eb3a`）。
+- **B1 建议历史 + 漂移叠加（卡92）**：`suggest_history.py` JSONL（只记可用报告，
+  GET 与不可辨识不写盘）；`GET /api/suggest/history`；GUI「刷新历史」「漂移 + 建议
+  叠加视图」（对象 K/τ/L 与三档 Kp 归一化曲线）。`fd6a6b4`。
+- **B2 建议比较（卡98）**：`suggest_compare.py`（新鲜度 7 天半衰期 / 当前参数
+  归一化距离 / 漂移一致性，阈值保守）；`GET /api/suggest/compare`；GUI「比较历史
+  建议」对话框；结论只到“建议人工复核是否更新”，不选某次、不下发。`26ebef7`。
+
+### Added（Pico 真机实证与会话工具，卡96/97）
+
+- Pico 第三条真机路线落地：`mcu/pico/`（RP2040 + USB CDC，`VID:PID=2E8A:0005`）
+  + `tools/pico_bringup.py`（`d256951`、`e6cc804`）；真机首联 **1–4 + NVM 跨复位
+  PASS**（链路通路 60 帧 / PONG `fw_ver=0x02` / PID_ACK 四参一致 / 240 帧 12 s、
+  `t_ms` 50.00 ms；NVM 写 37.25 → 复位 → 读回 37.25），证据
+  `docs/telemetry/2026-11-18/pico-run1/`。**传感器/执行器/阶跃（步骤 5/6/7）尚未
+  完成**，不把首联 PASS 扩写成整条路线 PASS。
+- `tools/real_session.py` Pico 会话适配（卡97）：`--pico` 按 2E8A 自动挑唯一 CDC、
+  名义波特率说明、`--budget-min` 逐段超时记 SKIP、`--skip-peripherals`、
+  `--profile pico30`（SP 32→36）、`--check-plan`；TCP 干跑证据
+  `docs/telemetry/2026-11-18/pico-dryrun-19098/` 与 `pico-budget-19100/`。
+
+### 版本与产物
+
+- 版本三处对齐 **0.3.0**（`pc/serialpid/__init__.py` / `scripts/version_info.txt` /
+  README），CHANGELOG 最高版本随升；`test_version_consistency.py` 守护。
+- 本地重打包：`scripts/release.py --clean-tree`（干净 worktree 全量 + 自检 + 冒烟），
+  产物、体积、SHA-256 与测试数见 `docs/releases/v0.3.0.md`。**不推 tag、不 push。**
+
 ## [0.2.4] - 2026-11-08（辨识与体验收口，不发布）
 
 本版把卡61–69 的测试治理、瞬态自动辨识、闭环两步辨识（实验性）、IMC 模型基整定与
