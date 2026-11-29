@@ -22,7 +22,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | H750 板 | STM32H750VBT6（Cortex-M7 r1p1） | WCH-Link 复合设备（CDC + CMSIS-DAP） | `1A86:8011` | `COM3`（历史） | 本仓库 SIM 固件，17.4 KB，已用 pyOCD 烧录；USART1 修正版未回烧 | **挂起**：探针当前未枚举，按卡 50 决策 MCU 端测试暂停 |
 | ESP32 板 | ESP32 系列（具体型号待看丝印） | CH340G | `1A86:7523` | `COM5`（历史） | 本仓库 ESP-IDF 固件（`mcu/esp32/`），首联 1–4 + 第 8 步 NVS PASS | **主真机路线**：PING/PONG、参数 ACK、50 ms 遥测、NVS 均有实测；闭环 16+ 分钟 1/1600 |
-| Pico 板（RP2040） | RP2040（Cortex-M0+） | 片内 USB CDC（无独立桥接芯片） | `2E8A:0005`（卡96 实现值；卡面 `000A` 是旧口径） | `COM6`（2026-11-18 19:15 枚举，PID 0x0005） | 本仓库 `mcu/pico/` 固件（卡96，`d256951` / `e6cc804`），首联 1–4 PASS + NVM 跨复位抽查 PASS（`pico-run1`） | **部分验证**：链路/PONG/ACK/50 ms 遥测/NVM 已真机 PASS；5/6 待外设；阶跃考卷、IMC、PONG IDLE 未测，见 `docs/PICO_SESSION.md` |
+| Pico 板（RP2040） | RP2040（Cortex-M0+） | 片内 USB CDC（无独立桥接芯片） | `2E8A:0005`（卡96 实现值；卡面 `000A` 是旧口径） | `COM6`（2026-11-18 19:15 枚举，PID 0x0005） | 本仓库 `mcu/pico/` 固件（卡96，`d256951` / `e6cc804`），首联 1–4 PASS + NVM 跨复位抽查 PASS（`pico-run1`） | **部分验证**：链路/PONG/ACK/50 ms 遥测/NVM 已真机 PASS；5/6 登记待外设（`PICO_SESSION.md` §7）；步骤 7 阶跃**待真机**（2026-11-29 板不在位，工具链干跑就绪，插板即跑，见卡102） |
 
 ### 0.2 判定证据（不是猜的）
 
