@@ -20,6 +20,7 @@
 
 用法（仓库根目录、项目 venv 解释器）
     python tools/soak_test.py --minutes 5                    # 冒烟：确认各项机制都触发
+    python tools/soak_test.py --preset 30min                 # 卡103：30 分钟日常长稳档（标准档）
     python tools/soak_test.py --hours 4  --out docs/soak/soak-4h.csv
     python tools/soak_test.py --hours 8  --out docs/soak/soak-8h.csv --summary docs/soak/soak-8h.md
     python tools/soak_test.py --minutes 60 --baseline         # 空跑基线：量脚本自身开销
@@ -1325,6 +1326,9 @@ def _build_parser() -> argparse.ArgumentParser:
         description="card38 小时级长稳压测（内置模拟器闭环 + 真实事件循环）",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
+    parser.add_argument("--preset", choices=("30min",), default=None,
+                        help="卡103 命名档位：30min=30 分钟日常长稳（负载见 _apply_preset；"
+                             "显式传的 CLI 参数仍优先）")
     duration = parser.add_mutually_exclusive_group()
     duration.add_argument("--hours", type=float, default=0.0, help="时长（小时）")
     duration.add_argument("--minutes", type=float, default=0.0, help="时长（分钟）")
@@ -1384,6 +1388,53 @@ def _default_paths(args, mode: str) -> tuple:
     summary = args.summary or os.path.splitext(base)[0] + ".md"
     errors = args.errors_log or os.path.splitext(base)[0] + ".errors.log"
     return base, summary, errors
+
+
+#: 卡103：30 分钟日常长稳档的负载画像（替代 2 h 标准档）。
+#: 采样 10 s（默认），30 分钟 180 点；辨识每 10 min 跑到 3 次。
+_PRESETS = {
+    "30min": {
+        "minutes": 30.0,
+        "param_every": 10.0,
+        "step_every": 20.0,
+        "reconnect_every": 25.0,
+        "api": True,
+        "api_poll_every": 5.0,
+        "api_write_every": 60.0,
+        "ident_every": 600.0,
+    },
+}
+
+
+def _apply_preset(args, argv: Optional[List[str]] = None) -> str:
+    """把命名档位的默认值填进 args；显式传过的 CLI 参数保持优先。
+
+    返回生效的档位名（没有 ``--preset`` 时返回空串）。只改 args 属性，
+    不解析、不启动任何东西——方便测试直接断言。
+    """
+    preset = getattr(args, "preset", None)
+    if not preset:
+        return ""
+    tokens = [
+        token.lstrip("-").split("=")[0]
+        for token in (argv if argv is not None else sys.argv[1:])
+        if token.startswith("--")
+    ]
+    for key, value in _PRESETS[preset].items():
+        flag = key.replace("_", "-")
+        if flag in tokens:
+            continue
+        setattr(args, key, value)
+    return preset
+
+
+def _mode(args) -> str:
+    """输出文件前缀：baseline / soak-30min / soak。"""
+    if args.baseline:
+        return "baseline"
+    if getattr(args, "preset", None):
+        return f"soak-{args.preset}"
+    return "soak"
 
 
 class SoakRun:
@@ -1611,7 +1662,7 @@ class SoakRun:
     # ---- 负载动作 ----
 
     def _tick_param(self) -> None:
-        if self.mode != "soak" or self.win is None:
+        if self.mode == "baseline" or self.win is None:
             return
         # 两档交替：PID_SET 与 SP_SET 走同一条 send 路径，但参数不同
         self._param_phase = (self._param_phase + 1) % 4
@@ -1630,7 +1681,7 @@ class SoakRun:
             self._note_error("param", exc)
 
     def _tick_step_start(self) -> None:
-        if self.mode != "soak" or self.win is None:
+        if self.mode == "baseline" or self.win is None:
             return
         try:
             self.win._step._start_step()
@@ -1645,7 +1696,7 @@ class SoakRun:
             self._note_error("step-start", exc)
 
     def _tick_step_stop(self) -> None:
-        if self.mode != "soak" or self.win is None:
+        if self.mode == "baseline" or self.win is None:
             return
         try:
             self.win._step._stop_step()
@@ -1654,7 +1705,7 @@ class SoakRun:
             self._note_error("step-stop", exc)
 
     def _tick_reconnect(self) -> None:
-        if self.mode != "soak" or self.win is None:
+        if self.mode == "baseline" or self.win is None:
             return
         try:
             self.win._connect_btn.click()          # 断开
@@ -1802,7 +1853,9 @@ class SoakRun:
         self.win.show()
         self.app.processEvents()
 
-        if self.mode == "soak":
+        # 连接模拟器：baseline 是空跑，不连；其余档位（soak / soak-30min）都连。
+        # 不要拿 mode == "soak" 做判断——命名档位（--preset）的 mode 带后缀，会漏连。
+        if not self.args.baseline:
             self.win._transport.setCurrentText(CHANNEL_SIM)
             self.app.processEvents()
             self._safe("connect", self.win._connect_btn.click)
@@ -2015,10 +2068,11 @@ def _qt_version() -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
+    _apply_preset(args, argv)
     duration_s = _duration_s(args)
     if duration_s <= 0:
         raise SystemExit("时长必须大于 0（--hours / --minutes / --seconds）")
-    mode = "baseline" if args.baseline else "soak"
+    mode = _mode(args)
     run = SoakRun(args, duration_s, mode)
     run.run()
     return 0
@@ -2026,3 +2080,4 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

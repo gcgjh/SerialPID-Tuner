@@ -218,6 +218,56 @@ def test_hours_and_minutes_are_mutually_exclusive():
         parser.parse_args(["--hours", "4", "--minutes", "30"])
 
 
+def test_preset_30min_fills_card103_profile():
+    parser = soak._build_parser()
+    args = parser.parse_args(["--preset", "30min"])
+    assert soak._apply_preset(args, ["--preset", "30min"]) == "30min"
+    assert soak._duration_s(args) == pytest.approx(1800.0)
+    assert args.param_every == pytest.approx(10.0)
+    assert args.step_every == pytest.approx(20.0)
+    assert args.reconnect_every == pytest.approx(25.0)
+    assert args.api is True
+    assert args.api_poll_every == pytest.approx(5.0)
+    assert args.api_write_every == pytest.approx(60.0)
+    assert args.ident_every == pytest.approx(600.0)
+    assert args.sample_every == pytest.approx(10.0)
+    assert soak._mode(args) == "soak-30min"
+
+
+def test_preset_30min_explicit_flags_still_win():
+    parser = soak._build_parser()
+    args = parser.parse_args(["--preset", "30min", "--minutes", "6", "--param-every", "99"])
+    soak._apply_preset(args, ["--preset", "30min", "--minutes", "6", "--param-every", "99"])
+    assert soak._duration_s(args) == pytest.approx(360.0), "显式 --minutes 覆盖档位时长"
+    assert args.param_every == pytest.approx(99.0)
+    assert args.step_every == pytest.approx(20.0), "没显式传的才用档位默认"
+
+
+def test_preset_30min_hours_wins_over_preset_minutes():
+    parser = soak._build_parser()
+    args = parser.parse_args(["--preset", "30min", "--hours", "2"])
+    soak._apply_preset(args, ["--preset", "30min", "--hours", "2"])
+    assert soak._duration_s(args) == pytest.approx(7200.0)
+
+
+def test_without_preset_legacy_defaults_unchanged():
+    parser = soak._build_parser()
+    args = parser.parse_args([])
+    assert soak._apply_preset(args, []) == ""
+    assert soak._duration_s(args) == pytest.approx(3600.0)  # 默认 1 h 保持
+    assert args.param_every == pytest.approx(60.0)
+    assert args.step_every == pytest.approx(900.0)
+    assert args.reconnect_every == pytest.approx(3600.0)
+    assert args.api is False
+    assert soak._mode(args) == "soak"
+
+
+def test_preset_invalid_value_is_rejected():
+    parser = soak._build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--preset", "2h"])
+
+
 def test_default_paths_live_under_docs_soak():
     parser = soak._build_parser()
     args = parser.parse_args(["--minutes", "5"])
