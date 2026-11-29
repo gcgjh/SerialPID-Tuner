@@ -1,0 +1,49 @@
+{
+  "created_at": "2026-11-29 16:13:53",
+  "mode": "真机｜载体：Pico（RP2040 USB CDC，VID:PID=2E8A:xxxx）",
+  "operator": "shehu",
+  "rehearsal": false,
+  "original": {},
+  "current": {
+    "pong": true,
+    "fw_ver": 2,
+    "fw_major": 0,
+    "fw_minor": 2,
+    "status": 1,
+    "sp": 30.0,
+    "pv": 30.00003433227539,
+    "out": 66.6650619506836,
+    "frames": 61,
+    "t_wall": "2026-11-29 16:13:56"
+  },
+  "segments": {
+    "2": {
+      "status": "PASS",
+      "rows": 4603,
+      "csv": "docs\\telemetry\\2026-11-29\\pico-step7\\card72_step_20261129_161353.csv",
+      "json": "docs\\telemetry\\2026-11-29\\pico-step7\\card72_step_20261129_161353.json",
+      "sp_sequence": [
+        32.0,
+        36.0,
+        32.0
+      ]
+    }
+  },
+  "artifacts": {
+    "frames": "docs\\telemetry\\2026-11-29\\pico-step7\\real_session_frames_20261129_161353.jsonl",
+    "telemetry": "docs\\telemetry\\2026-11-29\\pico-step7\\real_session_telemetry_20261129_161353.csv",
+    "steps": "docs\\telemetry\\2026-11-29\\pico-step7\\real_session_steps_20261129_161353.jsonl",
+    "report": "docs\\telemetry\\2026-11-29\\pico-step7\\real_session_report_20261129_161353.md"
+  },
+  "session_file": "docs\\telemetry\\2026-11-29\\pico-step7\\real_session_20261129_161353.json",
+  "updated_at": "2026-11-29 16:17:49",
+  "budget": {
+    "minutes": 30.0,
+    "started_at": "2026-11-29 16:13:56",
+    "note": "硬约束：每段开始前查剩余时间，超时记 SKIP 跳下一段"
+  },
+  "restored": {
+    "sp": true,
+    "pid": false
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "created_at": "2026-11-29 16:19:38",
+  "source": "COM6 | 2E8A:0005 | SER 343639353909264F | Pico RP2040 | BOARD_SIM_PLANT=1",
+  "kind": "STEP_START output step (open loop, u = OUT)",
+  "amp_pct": 6.0,
+  "hold_ms": 8000,
+  "baseline": {
+    "sp": 30.0,
+    "pv": 30.002,
+    "out": 66.665,
+    "n": 41
+  },
+  "events": [
+    {
+      "phase": 1,
+      "name": "RUNNING",
+      "fw_t_ms": 512730,
+      "pc_wall_s": 7085.354
+    },
+    {
+      "phase": 2,
+      "name": "DONE",
+      "fw_t_ms": 8000,
+      "pc_wall_s": 7093.297
+    }
+  ],
+  "phase_sequence": [
+    "RUNNING",
+    "DONE"
+  ],
+  "hold_measured_ms": 8000,
+  "hold_mismatch_ms": 0,
+  "pc_span_ms": 7943,
+  "fw_t_ms_basis": "RUNNING 用绝对 now_ms；DONE 用相对 elapsed（app_step_finish 传 elapsed）。同字段两种基准，已登记缺陷",
+  "rows": 163,
+  "out_min": 66.636,
+  "out_max": 72.665,
+  "u_step_pct": 6.0,
+  "pv_min": 30.005,
+  "pv_max": 31.703,
+  "pv_rise": 1.697,
+  "verdict": "PASS",
+  "csv": "pico_step_event_20261129_161927.csv",
+  "note": "开环演示：PV 来自 BOARD_SIM_PLANT=1 一阶惯性仿真(K=0.45, T=8s)，不是真实被控量"
+}
