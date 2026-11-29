@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | **30 秒看当前状态** | [PROJECT_STATUS.md](PROJECT_STATUS.md) | 当前版本、测试数、真机路线、开放缺陷、暂停项一页看完 |
 | **下一阶段往哪走** | [ROADMAP.md](ROADMAP.md) | 0.3.0 四方向取舍、不做清单、前置条件（2026-11-29 定稿：② 自适应闭环为主线，B3 = C 缓做） |
-| **看这个项目能干什么、怎么走过来的** | [CASE_STUDY.md](CASE_STUDY.md) | **案例研究：从一行代码到真机 1/1600（62 小时 + 0.2.4 补记）——踩坑、修复、真机首联、A/B 数据、辨识演进全记录** |
+| **看这个项目能干什么、怎么走过来的** | [CASE_STUDY.md](CASE_STUDY.md) | **案例研究：从一行代码到真机 1/1600（62 小时 + 0.2.4 / 0.3.0 补记）——踩坑、修复、真机首联、A/B 数据、辨识演进、只读建议链与三条诚实决策全记录** |
 | 装好、连上、看到第一根曲线 | [../README.md](../README.md) | 仓库门面：功能、安装、测试、目录结构 |
 | 用这个上位机调 PID | [user_guide.md](user_guide.md) | 用户手册：五分钟上手、内置模拟器调参实战、界面速查、术语表、常见问题 |
 | 想知道某功能写没写进文档 | [FEATURES.md](FEATURES.md) | 功能—文档对照清单：已写 / 缺失 / 描述过时，三份主文档逐项对齐 |
@@ -33,6 +33,7 @@
 | [IDENTIFICATION.md](IDENTIFICATION.md) | 系统辨识：从 (t, OUT, PV) 反推 FOPDT / SOPDT 参数 + R²/残差，三态结论与真机对照；自动瞬态检测与 `tools/ident_demo.py` |
 | [MODEL_TRACKING.md](MODEL_TRACKING.md) | 定时模型辨识与漂移跟踪：`tools/model_tracker.py` 的只读边界、漂移判据、LLM 降级路径 |
 | [IMC_TUNING.md](IMC_TUNING.md) | IMC / λ 模型基整定：公式出处与文献算例、延迟 ±50% 敏感度区间、置信等级传递、模拟器实测对比（`tools/imc_tuning_demo.py`） |
+| [B3_GATES.md](B3_GATES.md) | **B3 硬门禁规格（纯文档，未实现）**：H1 变化率 / H2 饱和自停 / H3 急停 / H4 回退链的触发、阈值、动作、告警、实现层、验收注入矩阵；与卡47/53 叠加不替代。B3 = C 缓做，本文件不含代码 |
 | [ITERATION.md](ITERATION.md) | 迭代路线、每个版本的取舍与风险 |
 | [BUGS.md](BUGS.md) | 已知问题与限制清单（含"为什么不修"） |
 | [SIM_FIRMWARE_PARITY.md](SIM_FIRMWARE_PARITY.md) | 固件 ↔ 模拟器协议一致性审计：量程 / 长度 / 错误码逐条对照，帧级对比测试与复测记录 |
