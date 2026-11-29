@@ -13,9 +13,9 @@ Ziegler-Nichols 辅助整定、CSV 曲线导出；MCU 侧提供零 HAL 依赖的
 > 协议字节布局已冻结，见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)（v1.0）。
 > 当前版本：**0.3.0**（主线第一版：辨识 → 建议 → 比较，全链路**只读、绝不自动下发**）：PC 全链路、
 > 内置模拟器与帮助 / 引导齐备；建议链 B0（只读建议）/ B1（建议历史与漂移叠加）/ B2（历史比较）
-> 已验收，全自动（B3）**尚未决定**，本版不是“自适应控制已完成”；真机三条路线：Pico 首联
-> 1–4 + NVM 跨复位 PASS（传感器/执行器/阶跃待补），ESP32 首联实测待板，H750 挂起。
-> 实物结论以 [`docs/bringup.md`](docs/bringup.md) 为准。
+> 已验收，全自动（B3）**已拍板 A（做 B3 + 四项硬门禁）尚未实现**，本版不是“自适应控制已完成”；
+> 真机三条路线：Pico 首联 1–4 + NVM 跨复位 PASS（传感器/执行器/阶跃待补），
+> ESP32 首联实测待板，H750 挂起。实物结论以 [`docs/bringup.md`](docs/bringup.md) 为准。
 > 版本号的唯一来源是 `pc/serialpid/__init__.py` 的 `__version__`，本行与
 > [`docs/CHANGELOG.md`](docs/CHANGELOG.md)、exe 文件属性都由它派生。
 > 不知道该读哪篇文档时，从 [`docs/INDEX.md`](docs/INDEX.md) 进。
