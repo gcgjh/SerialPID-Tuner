@@ -20,6 +20,11 @@ from pathlib import Path
 
 import pytest
 
+# 被 exec 的 tools/ai_tune_demo.py 顶层 import requests，缺依赖时 raise SystemExit(3)。
+# 收集阶段收到 SystemExit 会让 pytest INTERNALERROR（整个全量测试一条都跑不了），
+# 所以这里先显式跳过：依赖缺失应表现为 skip，而不是把无关用例一起拖红。
+pytest.importorskip("requests")
+
 from async_wait import describe_threads, poll_until
 
 DEMO_PATH = Path(__file__).resolve().parents[2] / "tools" / "ai_tune_demo.py"

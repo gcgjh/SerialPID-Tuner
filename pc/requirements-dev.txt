@@ -11,6 +11,11 @@ pillow==12.0.0
 # 测试框架同样锁定：断言的 .dev 行为差异会让"275 passed"这种基线数字失真
 pytest==9.2.0
 
+# tools/ai_tune_demo.py（card47）用 requests 走本机 HTTP；test_ai_tune_demo.py 会
+# 在收集阶段 exec 这个脚本，缺包时脚本顶层 raise SystemExit(3)，pytest 直接
+# INTERNALERROR 而不是 skip（2026-12-05 CI 三平台同红）。锁死版本保证可复现。
+requests==2.32.3
+
 # 资源泄漏用例要读进程句柄/线程数（test_reconnect_resources）；不锁会在
 # 没有预装 psutil 的 runner 上直接 ModuleNotFoundError，把"没装依赖"报成"泄漏"
 psutil==7.2.2
