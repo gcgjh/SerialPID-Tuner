@@ -6,6 +6,41 @@
 `README.md` 的当前版本行与 `scripts/version_info.txt` 都由它派生，
 `pc/tests/test_version_consistency.py` 负责在测试里守住这条。
 
+## [0.3.1] - 2026-12-06（补丁版：CI 三平台实跑暴露的缺陷修复，功能面不变）
+
+0.3.0 发布后 CI（`.github/workflows/ci.yml`）在 `f78e1d7` 上三平台全红，逐层剥开是
+「收集期崩 → 真跑用例崩」两类问题。本版只修这些缺陷，不新增任何功能、不动协议、
+不改 B3 = C 的拍板。
+
+### Fixed
+
+- **收集期 INTERNALERROR（三平台同因）**：`pc/requirements-dev.txt` 未声明 `requests`，
+  而 `pc/tests/test_ai_tune_demo.py` 在收集阶段 `exec` `tools/ai_tune_demo.py`，后者顶层
+  缺包即 `raise SystemExit(3)`，pytest 收到 `SystemExit` 直接 INTERNALERROR ——
+  1096 条用例一条都跑不了，`出包` job 连带 skipped。`requirements-dev.txt` 锁
+  `requests==2.32.3`，测试侧再加 `pytest.importorskip("requests")`，让依赖缺失表现为
+  skip 而不是把无关用例一起拖红。
+- **Windows 跨盘符崩报告**：`tools/soak_analyze.py` 用 `os.path.relpath` 求断点文件相对
+  路径，CI 上 `tmp_path` 在 `C:`、checkout 在 `D:`，抛
+  `ValueError: path is on mount 'C:', start on mount 'D:'`。改为捕获后退绝对路径。
+- **10 MB 请求体读不到 413**：`MAX_BODY_DISCARD_BYTES` 为 8 MB，小于客户端实发的
+  10 MB，服务端丢到上限就 `close`，客户端仍在 `sendall` 剩余部分 → macOS 上
+  `BrokenPipeError`，413 根本没机会被读到。上限提到 16 MB。
+- **50 路并发收不齐（accept 队列溢出）**：`_ApiHTTPServer` 沿用 socketserver 默认
+  `request_queue_size = 5`，Linux runner 上 50 并发直接溢出，多余 SYN 走 1/3/7 s 重传，
+  两个硬门槛用例只收到 42/50、47/50。listen backlog 放大到 128。
+- **macOS 复位后 PV 收敛窗口太短**：`test_sim_engine.py` 等 PV 回到 20±0.3 只给 2 s，
+  runner 节拍更快时 PV 会过冲到 18.5 后缓慢回稳。等待放宽到 8 s，**断言容差不变**
+  （±0.3 不变，只给对象模型留收敛时间）。
+
+### 验证
+
+- 本地全量：1101 passed / 6 skipped / 52 subtests（295.60 s）。
+- GitHub Actions run `47555902414`（`3cacbc9`）：11 job 全绿，含 `PC 测试（常规）`、
+  `PC 测试（跨平台观测）ubuntu/macos`、`MCU 主机测试`、`ARM 交叉编译`、三平台 `出包`。
+- 出包产物按既定口径**不挂 GitHub Release、不推 tag**：产物留在 Actions artifact
+  与本机 `dist/`，发布报告见 `docs/releases/v0.3.1.md`。
+
 ## [0.3.0] - 2026-11-29（主线第一版：辨识→建议→比较，只读不下发）
 
 本版是 0.3.0 主线的**第一版收口**，不是终点：B0/B1/B2 把「辨识 → 只读建议 →
@@ -65,6 +100,22 @@
   名义波特率说明、`--budget-min` 逐段超时记 SKIP、`--skip-peripherals`、
   `--profile pico30`（SP 32→36）、`--check-plan`；TCP 干跑证据
   `docs/telemetry/2026-11-18/pico-dryrun-19098/` 与 `pico-budget-19100/`。
+
+### Changed（长稳日常标准档 2 h → 30 分钟，2026-11-29，卡103）
+
+- `tools/soak_test.py` 新增 `--preset 30min`（唯一档位）：30 min / 采样 10 s /
+  调参 10 s / 阶跃 20 s / 断线重连 25 s / API GET 5 s·POST 60 s / 定时辨识 600 s；
+  显式 CLI 参数仍优先。定位是 **B-09 已定案后的日常冒烟**，不是重新定罪。
+- 修复命名档位门槛 bug：`mode == "soak"` 精确匹配导致 `--preset` 档既不连模拟器
+  也不跑负载（只采样）；连接门槛改 `not args.baseline`、4 处负载门槛改
+  `mode == "baseline" or self.win is None`。`pc/tests/test_soak_tool.py` +5 例（专项
+  39 passed）。
+- 30 分钟正档验收（`docs/soak/soak-30min-20261129-160147-verdict.md`）：**1800.9 s
+  一次性跑完、`end_reason=target`**；RSS 分桶斜率 +18.6→+10.8→+2.5 MB/h 递减趋平
+  （启动缓存期，与 2 h 档首 30 min 同型，按 B-09 定案不重复定罪）、句柄/线程为
+  25 s 重连锯齿且基线不累积、渲染比 1.00、API 读 696 次 0 失败 P95 12.4 ms / 写
+  5 失败全为断线窗口 409 P95 115.2 ms、辨识 2/2 成功（100%）、B-13 复算
+  **clear**。`docs/SOAK_TEST.md` 档位表同步，2 h 档转历史档案。
 
 ### 版本与产物
 
