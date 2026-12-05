@@ -77,7 +77,9 @@ JSON_MAX_NESTING = 64
 JSON_TOO_DEEP_ERROR = "json_nesting_too_deep"
 #: 拒绝超大请求体时最多再读掉多少字节：不读完成就 close 会直接发 RST，
 #: 客户端连 413 都看不到（Windows 上表现为 WinError 10053）。上限防止被拖成长连接。
-MAX_BODY_DISCARD_BYTES = 8 * 1024 * 1024
+#: 必须覆盖常见误发体量（测试真发 10 MB）：上限小于请求体时服务端读一半就回 413
+#: 并 close，客户端仍在 sendall 剩余部分，macOS/Linux 上直接 EPIPE，413 也读不到。
+MAX_BODY_DISCARD_BYTES = 16 * 1024 * 1024
 #: 丢弃超大请求体时的单次读取块大小
 _DISCARD_CHUNK = 64 * 1024
 
@@ -454,6 +456,10 @@ def _parse_identify_options(body: Any) -> Dict[str, Any]:
 class _ApiHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    #: socketserver 默认 backlog 只有 5：50 路并发 POST（硬门槛用例）在 Linux
+    #: runner 上会溢出 accept 队列，多余的 SYN 走 1/3/7 s 重传，测试等到 25~30 s
+    #: 仍收不齐。listen 队列放大到 128，让并发连接先排队而不是被内核丢掉。
+    request_queue_size = 128
 
     def __init__(self, address, handler, app: "ApiServer"):
         self.app = app

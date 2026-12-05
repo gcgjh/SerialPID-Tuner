@@ -138,9 +138,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                       args.warmup_s, extra)
     if state is not None:
         meta["target_s"] = state.get("target_s")
-        meta["checkpoint"] = os.path.relpath(
-            os.path.abspath(state_path), os.path.join(_HERE, "..")
-        )
+        try:
+            meta["checkpoint"] = os.path.relpath(
+                os.path.abspath(state_path), os.path.join(_HERE, "..")
+            )
+        except ValueError:
+            # Windows 上 CSV / 断点文件在 C: 盘、仓库在 D: 盘时 relpath 会抛
+            # "path is on mount 'C:', start on mount 'D:'"（CI runner 的 tmp_path
+            # 与 checkout 就不在同一盘）。报告里退成绝对路径，不能因此不出报告。
+            meta["checkpoint"] = os.path.abspath(state_path)
         meta["segment_warmup_s"] = args.segment_warmup_s
         meta["segmented"] = len(state.get("segments", [])) > 1
     if args.sample_every > 0:

@@ -276,8 +276,9 @@ def test_inprocess_channel_through_comm_core():
         assert engine.snapshot()["sp"] == pytest.approx(DEFAULT_SP)
         # 复位后 PV 要靠对象模型收敛回环境温度，不是复位那一瞬间就等于 20.0：
         # macOS runner 上引擎节拍更快，读到 19.857 这种"正在收敛"的值（2026-11-07
-        # 跨平台 job 就红在这一行）。等它回到 ±0.3 内再断言。
-        assert _wait(lambda: abs(engine.snapshot()["pv"] - 20.0) <= 0.3, 2.0), (
+        # 跨平台 job 就红在这一行）。节拍再快时会过冲到 18.x，2 s 不够走完，
+        # 放宽到 8 s 等它回到 ±0.3 内——断言本身不放宽，只给收敛留时间。
+        assert _wait(lambda: abs(engine.snapshot()["pv"] - 20.0) <= 0.3, 8.0), (
             f"复位后 PV 未回到 20 附近：{engine.snapshot()['pv']}"
         )
 
